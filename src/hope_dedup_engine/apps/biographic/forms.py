@@ -13,13 +13,20 @@ from django import forms
 from django.core.validators import MinValueValidator
 
 from hope_dedup_engine.apps.biographic.config import BiographicConfig, get_default_group_settings
-from hope_dedup_engine.apps.biographic.models import BiographicGroup
+from hope_dedup_engine.apps.biographic.models import BiographicGroup, BiographicSet
 
 if TYPE_CHECKING:
     GroupModelForm = forms.ModelForm[BiographicGroup]
+    SetModelForm = forms.ModelForm[BiographicSet]
 else:
     # `ModelForm` is only generic in django-stubs, not at runtime.
     GroupModelForm = forms.ModelForm
+    SetModelForm = forms.ModelForm
+
+STATE_CHANGE_WHILE_LOCKED = (
+    "A task is running for this program. Wait for it to finish, or unlock processing, before changing the state."
+)
+ANOTHER_SET_ACTIVE = "Set {pk} is already {state} in this program; only one set can hold that slot."
 
 
 def _form_field(meta: Mapping[str, Any]) -> forms.Field:
@@ -50,3 +57,24 @@ class BiographicGroupSettingsForm(GroupModelForm):
         if commit:
             instance.save(update_fields=["settings"])
         return instance
+
+
+class BiographicSetStateForm(SetModelForm):
+    """Admin override of a set's state. Bypasses the transition rules, not the program's invariants."""
+
+    class Meta:
+        model = BiographicSet
+        fields = ("state",)
+
+    def clean_state(self) -> str:
+        state = self.cleaned_data["state"]
+        if state == self.instance.state:
+            return state
+        group = self.instance.group
+        if group.processing_locked:
+            raise forms.ValidationError(STATE_CHANGE_WHILE_LOCKED)
+        if state in BiographicSet.ACTIVE_STATES:
+            active = group.sets.filter(state__in=BiographicSet.ACTIVE_STATES).exclude(pk=self.instance.pk).first()
+            if active is not None:
+                raise forms.ValidationError(ANOTHER_SET_ACTIVE.format(pk=active.pk, state=active.get_state_display()))
+        return state

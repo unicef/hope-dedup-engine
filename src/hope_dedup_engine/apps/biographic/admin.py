@@ -23,7 +23,7 @@ from hope_dedup_engine.apps.api.admin.json_display import format_log, pretty_jso
 from hope_dedup_engine.apps.api.utils.notification import ErrorMessage, WarningMessage, send_notification
 from hope_dedup_engine.apps.biographic.config import BiographicConfig, get_default_group_settings
 from hope_dedup_engine.apps.biographic.exceptions import GroupDeleteError, LifecycleConflictError
-from hope_dedup_engine.apps.biographic.forms import BiographicGroupSettingsForm
+from hope_dedup_engine.apps.biographic.forms import BiographicGroupSettingsForm, BiographicSetStateForm
 from hope_dedup_engine.apps.biographic.models import (
     BiographicFinding,
     BiographicGroup,
@@ -53,6 +53,9 @@ CONFIRM_MARK_FAILED = _(
 )
 MARKED_FAILED = _("Set marked as failed.")
 MARKED_FAILED_ERROR = "Marked as failed by an administrator."
+STATE_CHANGED_INDEX_UNCHANGED = _(
+    "State changed. The set's Elasticsearch documents were left as they were; use Rebuild index if they should follow."
+)
 
 CONFIRM_INDEX = _(
     "Do you confirm to index the records of this set? They are written to the program's index and the set "
@@ -229,7 +232,10 @@ class BiographicGroupAdmin(BaseModelAdmin):
 
 
 @register(BiographicSet)
-class BiographicSetAdmin(ReadOnlyAdmin):
+class BiographicSetAdmin(BaseModelAdmin):
+    """Read-only except `state`, which an administrator can override."""
+
+    form = BiographicSetStateForm
     list_display = ("id", "group", "state", "processing_locked", "search_sync_pending", "created_at", "updated_at")
     search_fields = ("id", "group__business_area", "group__program_code")
     list_filter = (
@@ -243,7 +249,6 @@ class BiographicSetAdmin(ReadOnlyAdmin):
     list_select_related = ("group",)
     readonly_fields = (
         "group",
-        "state",
         "error",
         "notification_url",
         "notify",
@@ -253,6 +258,24 @@ class BiographicSetAdmin(ReadOnlyAdmin):
         "updated_at",
     )
     exclude = ("log",)
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: object | None = None) -> bool:
+        return False
+
+    def get_readonly_fields(self, request: HttpRequest, obj: BiographicSet | None = None) -> tuple[str, ...]:
+        readonly = tuple(super().get_readonly_fields(request, obj))
+        # A deleted program's sets are kept for the record, never changed.
+        return (*readonly, "state") if obj is not None and not is_live(obj) else readonly
+
+    def save_model(self, request: HttpRequest, obj: BiographicSet, form: "forms.ModelForm[Any]", change: bool) -> None:
+        if "state" not in form.changed_data:
+            return
+        target = BiographicSet.State(obj.state)
+        if not lifecycle.override_state(obj, target, actor=request.user.get_username()):
+            self.message_user(request, STATE_CHANGED_INDEX_UNCHANGED, messages.WARNING)
 
     @display(description="Processing locked", boolean=True)
     def processing_locked(self, obj: BiographicSet) -> bool:

@@ -19,6 +19,7 @@ from hope_dedup_engine.apps.biographic.config import get_default_group_settings
 from hope_dedup_engine.apps.biographic.const import UPDATE_STATUS_TASK
 from hope_dedup_engine.apps.biographic.exceptions import GroupDeleteError
 from hope_dedup_engine.apps.biographic.models import (
+    NOTIFICATION_URL_LENGTH,
     BiographicFinding,
     BiographicGroup,
     BiographicJob,
@@ -110,8 +111,18 @@ def test_create_takes_a_notification_url_and_switch(api: APIClient):
     assert response.json()["notification_url"] == body["notification_url"]
 
 
-def test_create_refuses_a_notification_url_that_is_not_one(api: APIClient):
-    response = api.post(datasets_url(), {"notification_url": "not a url"}, format="json")
+def test_create_takes_a_notification_url_on_an_internal_service_host(api: APIClient):
+    url = "http://hope:8000/api/rest/biographic/callback/42/"
+
+    response = api.post(datasets_url(), {"notification_url": url}, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert BiographicSet.objects.get(pk=response.json()["dataset_id"]).notification_url == url
+
+
+def test_create_refuses_a_notification_url_that_is_too_long(api: APIClient):
+    url = "http://hope:8000/" + "x" * NOTIFICATION_URL_LENGTH
+    response = api.post(datasets_url(), {"notification_url": url}, format="json")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert "notification_url" in response.json()
     assert not BiographicSet.objects.exists()
