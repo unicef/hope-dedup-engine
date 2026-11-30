@@ -90,7 +90,8 @@ class BiographicSetCreateSerializer(serializers.ModelSerializer):
         help_text="Id for the new set. Generated when omitted.",
     )
 
-    notification_url = serializers.URLField(
+    # CharField, like the image API: URLField rejects internal service hosts such as http://hope:8000/.
+    notification_url = serializers.CharField(
         max_length=NOTIFICATION_URL_LENGTH,
         required=False,
         allow_null=True,

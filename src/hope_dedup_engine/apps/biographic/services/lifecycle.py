@@ -11,11 +11,12 @@ from typing import Any, Final
 
 from celery import current_app
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from hope_dedup_engine.apps.biographic.const import REBUILD_INDEX_TASK, UPDATE_STATUS_TASK
 from hope_dedup_engine.apps.biographic.exceptions import LifecycleConflictError
 from hope_dedup_engine.apps.biographic.models import BiographicGroup, BiographicJob, BiographicRecord, BiographicSet
-from hope_dedup_engine.apps.biographic.services.status import REBUILD_STATUS
+from hope_dedup_engine.apps.biographic.services.status import DOCUMENT_STATUS, REBUILD_STATUS
 
 ANOTHER_SET_ACTIVE: Final[str] = "Another set in this program is being processed or awaiting approval."
 LOCK_HELD: Final[str] = "Another task is already running for this program."
@@ -165,3 +166,33 @@ def decide(dataset: BiographicSet, target: BiographicSet.State) -> None:
     verb = "approve" if target == State.APPROVED else "reject"
     dataset.transition((State.DEDUPLICATED,), target, verb, search_sync_pending=True)
     _queue_status_update(dataset)
+
+
+def override_state(dataset: BiographicSet, target: BiographicSet.State, actor: str) -> bool:
+    """Set the state from the admin, bypassing the transition rules. Returns whether the index will follow.
+
+    A decision (approved, rejected, canceled) is mirrored into Elasticsearch like
+    one made through the API. Any other state leaves the documents as they are;
+    the set's Rebuild index button brings them in line.
+    """
+    syncs = target in DOCUMENT_STATUS
+    with transaction.atomic():
+        locked = BiographicSet.objects.select_for_update().get(pk=dataset.pk)
+        previous = locked.get_state_display()
+        if syncs:
+            locked.search_sync_pending = True
+            locked.save(update_fields=["search_sync_pending"])
+        locked.set_state(target, force=True)
+        locked.append_log(
+            {
+                "timestamp": timezone.now().isoformat(),
+                "action": "admin state change",
+                "state": target.label,
+                "from": previous,
+                "by": actor,
+            }
+        )
+    dataset.refresh_from_db(fields=["state", "error", "search_sync_pending", "log", "updated_at"])
+    if syncs:
+        _queue_status_update(dataset)
+    return syncs

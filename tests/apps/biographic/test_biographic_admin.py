@@ -22,8 +22,9 @@ from hope_dedup_engine.apps.biographic.admin import (
     BiographicRecordAdmin,
     BiographicSetAdmin,
 )
-from hope_dedup_engine.apps.biographic.const import REBUILD_INDEX_TASK
+from hope_dedup_engine.apps.biographic.const import REBUILD_INDEX_TASK, UPDATE_STATUS_TASK
 from hope_dedup_engine.apps.biographic.exceptions import GroupDeletedError
+from hope_dedup_engine.apps.biographic.forms import STATE_CHANGE_WHILE_LOCKED
 from hope_dedup_engine.apps.biographic.models import (
     BiographicFinding,
     BiographicGroup,
@@ -485,3 +486,106 @@ def test_set_buttons_open_the_sets_records_and_findings(app, two_programs, targe
     page = app.get(button_url(target, dataset)).follow()
     assert f"dataset__exact={dataset.pk}" in page.request.url
     assert listed(page, two_programs) == {"alpha-1"}
+
+
+def change_url(dataset: BiographicSet) -> str:
+    return reverse("admin:biographic_biographicset_change", args=[dataset.pk])
+
+
+def submit_state(app, dataset: BiographicSet, state: str):
+    form = app.get(change_url(dataset)).forms["biographicset_form"]
+    form["state"] = state
+    return form.submit()
+
+
+@pytest.fixture
+def program_kwargs() -> dict:
+    """Overridden by `parametrize` to lock or delete the program."""
+    return {}
+
+
+@pytest.fixture
+def program(program_kwargs) -> BiographicGroup:
+    return BiographicGroupFactory(**program_kwargs)
+
+
+@pytest.fixture
+def dataset_state() -> str:
+    """Overridden by `parametrize` for the state the set starts in."""
+    return State.APPROVED
+
+
+@pytest.fixture
+def dataset(program, dataset_state) -> BiographicSet:
+    return BiographicSetFactory(group=program, state=dataset_state, error="old error")
+
+
+@pytest.fixture
+def active_dataset(program) -> BiographicSet:
+    return BiographicSetFactory(group=program, state=State.DEDUPLICATED)
+
+
+@pytest.mark.parametrize(
+    ("dataset_state", "target"),
+    [
+        (State.APPROVED, State.REJECTED),
+        (State.DEDUPLICATED, State.APPROVED),
+        (State.FAILED, State.CANCELED),
+    ],
+)
+def test_admin_state_change_to_a_decision_reaches_the_index(app, queued_tasks, dataset, dataset_state, target):
+    submit_state(app, dataset, target).follow()
+
+    dataset.refresh_from_db()
+    assert (dataset.state, dataset.error, dataset.search_sync_pending) == (target, None, True)
+    assert dataset.log[-1] | {"timestamp": None} == {
+        "timestamp": None,
+        "action": "admin state change",
+        "state": State(target).label,
+        "from": State(dataset_state).label,
+        "by": "superuser",
+    }
+    queued_tasks.assert_called_once_with(UPDATE_STATUS_TASK, args=[str(dataset.pk)], kwargs={})
+
+
+def test_admin_state_change_to_another_state_warns_the_index_is_unchanged(app, queued_tasks, dataset):
+    page = submit_state(app, dataset, State.DEDUPLICATED).follow()
+
+    dataset.refresh_from_db()
+    assert (dataset.state, dataset.search_sync_pending) == (State.DEDUPLICATED, False)
+    assert "Rebuild index" in page.text
+    queued_tasks.assert_not_called()
+
+
+@pytest.mark.parametrize("dataset_state", [State.REJECTED])
+def test_admin_state_change_refuses_a_second_active_set(app, active_dataset, dataset):
+    page = submit_state(app, dataset, State.DEDUPLICATED)
+
+    assert page.status_code == 200
+    assert str(active_dataset.pk) in page.text
+    dataset.refresh_from_db()
+    assert dataset.state == State.REJECTED
+
+
+@pytest.mark.parametrize(("program_kwargs", "dataset_state"), [({"processing_locked": True}, State.FAILED)])
+def test_admin_state_change_refuses_while_a_task_runs(app, dataset):
+    page = submit_state(app, dataset, State.CANCELED)
+
+    assert STATE_CHANGE_WHILE_LOCKED in page.text
+    dataset.refresh_from_db()
+    assert dataset.state == State.FAILED
+
+
+def test_admin_save_without_a_state_change_writes_nothing(app, queued_tasks, dataset):
+    submit_state(app, dataset, dataset.state).follow()
+
+    dataset.refresh_from_db()
+    assert dataset.log == []
+    queued_tasks.assert_not_called()
+
+
+@pytest.mark.parametrize("program_kwargs", [{"deleted": True}])
+def test_a_deleted_programs_set_state_is_not_editable(app, dataset):
+    form = app.get(change_url(dataset)).forms["biographicset_form"]
+
+    assert "state" not in form.fields
