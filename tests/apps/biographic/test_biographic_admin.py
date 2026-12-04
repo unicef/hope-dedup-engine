@@ -17,6 +17,7 @@ from testutils.factories.user import SuperUserFactory
 from hope_dedup_engine.apps.api.utils.notification import FAILED_TO_NOTIFY
 from hope_dedup_engine.apps.biographic.admin import (
     MARKED_FAILED_ERROR,
+    STATE_CHANGED_INDEX_UNCHANGED,
     BiographicFindingAdmin,
     BiographicGroupAdmin,
     BiographicRecordAdmin,
@@ -548,12 +549,13 @@ def test_admin_state_change_to_a_decision_reaches_the_index(app, queued_tasks, d
     queued_tasks.assert_called_once_with(UPDATE_STATUS_TASK, args=[str(dataset.pk)], kwargs={})
 
 
-def test_admin_state_change_to_another_state_warns_the_index_is_unchanged(app, queued_tasks, dataset):
-    page = submit_state(app, dataset, State.DEDUPLICATED).follow()
+def test_admin_state_change_to_another_state_warns_the_index_is_unchanged(admin_client, queued_tasks, dataset):
+    response = admin_client.post(change_url(dataset), {"state": State.DEDUPLICATED})
 
     dataset.refresh_from_db()
     assert (dataset.state, dataset.search_sync_pending) == (State.DEDUPLICATED, False)
-    assert "Rebuild index" in page.text
+    told = [(m.message, m.level) for m in get_messages(response.wsgi_request)]
+    assert (STATE_CHANGED_INDEX_UNCHANGED, WARNING) in told
     queued_tasks.assert_not_called()
 
 
