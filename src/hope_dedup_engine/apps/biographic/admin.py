@@ -25,6 +25,7 @@ from hope_dedup_engine.apps.biographic.config import BiographicConfig, get_defau
 from hope_dedup_engine.apps.biographic.exceptions import GroupDeleteError, LifecycleConflictError
 from hope_dedup_engine.apps.biographic.forms import BiographicGroupSettingsForm, BiographicSetStateForm
 from hope_dedup_engine.apps.biographic.models import (
+    BiographicChangeVersion,
     BiographicFinding,
     BiographicGroup,
     BiographicJob,
@@ -455,11 +456,24 @@ class BiographicJobAdmin(AdminFiltersMixin, CeleryTaskModelAdmin):
 
 @register(BiographicRecord)
 class BiographicRecordAdmin(ReadOnlyAdmin):
-    list_display = ("reference_pk", "full_name", "dataset", "group", "created_at")
+    list_display = ("reference_pk", "full_name", "dataset", "group", "removed", "created_at")
     search_fields = ("reference_pk", *RECORD_NAME_SEARCH)
-    list_filter = (*GROUP_AND_SET_FILTERS, ("created_at", DateInDateRangeFilter), DjangoLookupFilter)
+    list_filter = (
+        *GROUP_AND_SET_FILTERS,
+        "removed",
+        ("created_at", DateInDateRangeFilter),
+        DjangoLookupFilter,
+    )
     list_select_related = ("dataset__group",)
-    readonly_fields = ("dataset", "reference_pk", "full_name", "formatted_payload", "payload_version", "created_at")
+    readonly_fields = (
+        "dataset",
+        "reference_pk",
+        "full_name",
+        "formatted_payload",
+        "payload_version",
+        "removed",
+        "created_at",
+    )
     exclude = ("payload",)
 
     @display(description="Group", ordering="dataset__group")
@@ -469,6 +483,21 @@ class BiographicRecordAdmin(ReadOnlyAdmin):
     @display(description="Payload")
     def formatted_payload(self, obj: BiographicRecord) -> str:
         return pretty_json(obj.payload)
+
+
+@register(BiographicChangeVersion)
+class BiographicChangeVersionAdmin(ReadOnlyAdmin):
+    """The newest change HOPE sent per person. A change with an older version than shown here was skipped."""
+
+    list_display = ("reference_pk", "group", "version", "removed", "updated_at")
+    search_fields = ("reference_pk",)
+    list_filter = (
+        ("group", AutoCompleteFilter),
+        "removed",
+        ("updated_at", DateInDateRangeFilter),
+    )
+    list_select_related = ("group",)
+    readonly_fields = ("group", "reference_pk", "version", "removed", "updated_at")
 
 
 @register(BiographicFinding)

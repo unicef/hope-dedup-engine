@@ -316,6 +316,11 @@ class BiographicRecord(models.Model):
     )
     payload = models.JSONField(help_text="Scoreable biographic fields.")
     payload_version = models.PositiveSmallIntegerField(default=PAYLOAD_VERSION, help_text="Payload schema version.")
+    # Set when HOPE deletes the person after approval. The row stays for its
+    # findings; a rebuild leaves it out of the index.
+    removed = models.BooleanField(
+        default=False, help_text="Whether HOPE deleted this person after approval. Never indexed again."
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="Date and time when this record was created.")
 
     objects = BiographicRecordQuerySet.as_manager()
@@ -330,6 +335,32 @@ class BiographicRecord(models.Model):
 
     def __str__(self) -> str:
         return self.reference_pk
+
+
+class BiographicChangeVersion(models.Model):
+    """The newest change HOPE sent for one approved person of a program.
+
+    HOPE publishes from several workers, so its changes can arrive out of order. A
+    change carrying an older version than the one stored here is ignored. Kept per
+    program rather than on `BiographicRecord`: a person migrated from HOPE is in the
+    index without a record.
+    """
+
+    group = models.ForeignKey(
+        BiographicGroup, on_delete=models.CASCADE, related_name="change_versions", help_text="Biographic group."
+    )
+    reference_pk = models.CharField(max_length=REFERENCE_PK_LENGTH, help_text="Reference pk of the person.")
+    version = models.BigIntegerField(help_text="Version of the newest change applied, as HOPE numbered it.")
+    removed = models.BooleanField(default=False, help_text="Whether the newest change applied was a deletion.")
+    updated_at = models.DateTimeField(auto_now=True, help_text="Date and time when the newest change was applied.")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["group", "reference_pk"], name="unique_biographic_change_version"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.reference_pk} v{self.version}"
 
 
 class BiographicFinding(models.Model):

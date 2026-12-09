@@ -985,6 +985,24 @@ azure = [
 ]
 
 [[package]]
+name = "django-streaming"
+version = "0.9.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "colorama" },
+    { name = "django" },
+    { name = "django-stubs-ext" },
+    { name = "markdown" },
+    { name = "pika" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e6/b6/0e38f5e7591722aec2d2ee0518d0f9c1d1ea4caf1abe49fb96cb416ddccc/django_streaming-0.9.0.tar.gz", hash = "sha256:3b83e120667762ba58ef56b08efc94b68ce5a6ad5779056266052d4c72a02472", size = 13366, upload-time = "2026-11-19T13:29:46.517Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ea/d7/b4c352b29535d22564c2da4ab79369174de4de540d095d56271b47c99feb/django_streaming-0.9.0-py3-none-any.whl", hash = "sha256:e655fc02f0bca0dc52abebea24e80782ac94a11ac6a5bc91577e4fd5d8d16a0a", size = 19047, upload-time = "2026-11-19T13:29:45.214Z" },
+]
+
+[[package]]
 name = "django-stubs"
 version = "6.1.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1451,6 +1469,7 @@ dependencies = [
     { name = "django-regex" },
     { name = "django-smart-env" },
     { name = "django-storages", extra = ["azure"] },
+    { name = "django-streaming" },
     { name = "django-svelte-jsoneditor" },
     { name = "djangorestframework" },
     { name = "dlib" },
@@ -1545,6 +1564,7 @@ requires-dist = [
     { name = "django-regex" },
     { name = "django-smart-env" },
     { name = "django-storages", extras = ["azure"] },
+    { name = "django-streaming", specifier = ">=0.9" },
     { name = "django-svelte-jsoneditor" },
     { name = "djangorestframework" },
     { name = "dlib" },
@@ -2735,6 +2755,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9e/c3/059298687310d527a58bb01f3b1965787ee3b40dce76752eda8b44e9a2c5/pexpect-4.9.0-py2.py3-none-any.whl", hash = "sha256:7236d1e080e4936be2dc3e326cec0af72acf9212a7e1d060210e70a47e253523", size = 63772, upload-time = "2023-11-25T06:56:14.81Z" },
+]
+
+[[package]]
+name = "pika"
+version = "1.5.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/28/60/713e84542601bcc09e9b73fab5100687d55bde7d08b8958f69425c63d983/pika-1.5.1.tar.gz", hash = "sha256:da53d09a683bcf802e03dd6fe1cc807d33174704edd27ad9458908b7ee89c1d5", size = 207770, upload-time = "2026-12-02T21:00:32.511Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/dd/6a/1adfa61c61f425f2192409c69ea1c4ecc5470f42fa453ff3f57d713a7a9b/pika-1.5.1-py3-none-any.whl", hash = "sha256:251ec51a8064edeac1c41e549355774beb8cc9662b646e7a87b1794fda0a47ce", size = 217921, upload-time = "2026-12-02T21:00:30.667Z" },
 ]
 
 [[package]]

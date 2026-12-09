@@ -63,7 +63,7 @@ Storage backends use the smart-env URL syntax: `<backend.class>?option=value&...
 
 ## Biographic deduplication
 
-`ELASTICSEARCH_HOST`, `ELASTICSEARCH_PREFIX` and `ELASTICSEARCH_SYNONYMS_FILE` configure the Elasticsearch cluster used by biographic deduplication. See [Biographic environment](../biographic/admin/environment.md).
+`ELASTICSEARCH_HOST`, `ELASTICSEARCH_PREFIX` and `ELASTICSEARCH_SYNONYMS_FILE` configure the Elasticsearch cluster used by biographic deduplication, and `STREAMING_BROKER_URL` the RabbitMQ its `stream-listener` reads HOPE's changes from. See [Biographic environment](../biographic/admin/environment.md).
 
 ## Azure AD login (admin panel SSO)
 

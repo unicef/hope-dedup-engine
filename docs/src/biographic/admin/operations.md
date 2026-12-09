@@ -86,6 +86,15 @@ For a killed rebuild, use **Unlock processing** on a set in the group, then [reb
 
 Approve, reject and cancel-from-failed set `search_sync_pending` and queue `update_biographic_status`, which retries 5 times with backoff on connection errors. A set that keeps the flag after Elasticsearch downtime is reconciled during the next run once the index passes readiness checks, or during a successful [group rebuild](#rebuilding-the-index). Filter the set list by `search_sync_pending` to see them.
 
+## Changes from HOPE
+
+The `stream-listener` logs one line per message it applies, with what it changed. If it is stopped or failing, HOPE's changes wait in the `hope-dedup-engine:biographic_changes` queue (visible in the RabbitMQ management UI) and are applied in order once it is back; a message that keeps failing is retried once a minute, holds up the ones behind it, and is reported to Sentry. See [Changes to approved people](../integration/hope-changes.md).
+
+- **Biographic records** shows which records HOPE deleted: filter by **Removed**. A removed record keeps its findings and is left out of rebuilds.
+- **Biographic change versions** shows the newest change applied per person. A change with a lower version than the one shown was skipped as older.
+
+A message that fails on every attempt for a reason other than an outage holds up every program's changes. Sentry and the log name it by id. Fix the cause if it is on this side; otherwise take the message off the queue in the RabbitMQ management UI (**Queues › hope-dedup-engine:biographic_changes › Get messages**, with *Ack mode: Reject requeue false*) after saving its body, and ask HOPE to send the change again.
+
 ## Rejected documents cleanup
 
     Home › Periodic Tasks › Periodic tasks › Biographic: delete rejected documents

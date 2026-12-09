@@ -9,6 +9,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Final
 
+from django.db import transaction
+
 from hope_dedup_engine.apps.biographic.config import BiographicConfig
 from hope_dedup_engine.apps.biographic.exceptions import IndexMissingError, IndexRebuildRequiredError
 from hope_dedup_engine.apps.biographic.models import (
@@ -54,6 +56,37 @@ def _chunks(dataset: BiographicSet, size: int) -> Iterator[list[BiographicRecord
         if not chunk:
             return
         yield chunk
+        last_pk = chunk[-1].pk
+
+
+def _restore(group: BiographicGroup, dataset: BiographicSet, document_status: str, search: BiographicSearch) -> int:
+    """Index a set's records again, a chunk at a time. Returns the number written.
+
+    People HOPE deleted after approval are left out. Each chunk is read under a
+    row lock held until its documents are written, the lock `changes.apply` takes
+    to change a record: a change HOPE sends meanwhile is either read here, or
+    written to the index after this chunk, never overwritten by its old payload.
+    """
+    written = 0
+    last_pk = 0
+    while True:
+        with transaction.atomic():
+            chunk = list(
+                dataset.records.filter(pk__gt=last_pk, removed=False)
+                .order_by("pk")
+                .select_for_update(no_key=True)
+                .only("reference_pk", "payload")[:INDEX_CHUNK_SIZE]
+            )
+            if not chunk:
+                return written
+            written += search.index_records(
+                group.pk,
+                group.business_area,
+                group.program_code,
+                str(dataset.pk),
+                [to_payload(record) for record in chunk],
+                document_status,
+            )
         last_pk = chunk[-1].pk
 
 
@@ -213,7 +246,8 @@ def rebuild(group: BiographicGroup, search: BiographicSearch, dataset: Biographi
     so existing documents are overwritten rather than duplicated.
 
     Each set is restored with the status Postgres gives it: approved sets as
-    `approved`, indexed and deduplicating/deduplicated sets as `pending`.
+    `approved`, indexed and deduplicating/deduplicated sets as `pending`. People
+    HOPE deleted after approval are not restored.
     Rejected, canceled, pending, indexing and failed sets are not restored.
     Pass `dataset` to restore only that one; this requires an existing index
     with no unfinished full rebuild. Returns documents written per set.
@@ -247,17 +281,7 @@ def rebuild(group: BiographicGroup, search: BiographicSearch, dataset: Biographi
         document_status = status.REBUILD_STATUS[target.state]
         if document_status == status.STATUS_PENDING:
             pending_sets.append(target)
-        written[str(target.pk)] = sum(
-            search.index_records(
-                group.pk,
-                business_area,
-                program_code,
-                str(target.pk),
-                [to_payload(record) for record in chunk],
-                document_status,
-            )
-            for chunk in _chunks(target, INDEX_CHUNK_SIZE)
-        )
+        written[str(target.pk)] = _restore(group, target, document_status, search)
     search.refresh(group.pk)
     for target in pending_sets:
         target.refresh_from_db(fields=["state"])

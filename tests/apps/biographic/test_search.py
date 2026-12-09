@@ -348,3 +348,74 @@ def test_search_many_raises_on_a_failed_item(search, group, mocker):
     with pytest.raises(SearchItemError, match="Search 1 failed: search_phase_execution_exception") as info:
         search.search_many(group[0], [probe, probe], min_score=1.0, dataset_id=DATASET)
     assert info.value.position == 1
+
+
+def source(es_client, group, dataset_id, reference_pk):
+    return es_client.get(index=index.index_name(group[0]), id=index.document_id(dataset_id, reference_pk))["_source"]
+
+
+@pytest.fixture
+def population(search, group):
+    """`a` and `b` approved in DATASET, `a` again pending in OTHER, a set still in review."""
+    maria = {"given_name": "Maria", "family_name": "Gonzalez", "full_name": "Maria Gonzalez", "phone_no": "123"}
+    group_id, business_area, program_code = group
+    search.index_records(
+        group_id,
+        business_area,
+        program_code,
+        DATASET,
+        [make_payload("a", **maria), make_payload("b", **maria)],
+        "approved",
+    )
+    search.index_records(group_id, business_area, program_code, OTHER, [make_payload("a", **maria)])
+    search.refresh(group_id)
+    return group
+
+
+def test_update_approved_replaces_the_fields_of_approved_documents_only(search, population, es_client):
+    changed = make_payload("a", given_name="Mary", family_name="Gonzales", full_name="Mary Gonzales")
+
+    assert search.update_approved(population[0], [changed]) == 1
+
+    updated = source(es_client, population, DATASET, "a")
+    assert (updated["given_name"], updated["full_name"], updated["phone_no"]) == ("Mary", "Mary Gonzales", None)
+    assert (updated["dataset_id"], updated["status"], updated["reference_pk"]) == (DATASET, "approved", "a")
+    assert source(es_client, population, OTHER, "a")["given_name"] == "Maria"
+    assert source(es_client, population, DATASET, "b")["given_name"] == "Maria"
+
+
+def test_an_updated_person_is_found_under_the_new_name(search, population):
+    search.update_approved(population[0], [make_payload("a", given_name="Ahmad", family_name="Karimi")])
+
+    probe = make_payload("p", given_name="Ahmad", family_name="Karimi", full_name="Ahmad Karimi")
+    assert [hit.reference_pk for hit in find(search, population, probe, min_score=1.0, dataset_id=THIRD)] == ["a"]
+
+
+def test_delete_approved_deletes_approved_documents_only(search, population, es_client):
+    assert search.delete_approved(population[0], ["a", "unknown"]) == 1
+
+    name = index.index_name(population[0])
+    assert not es_client.exists(index=name, id=index.document_id(DATASET, "a"))
+    assert es_client.exists(index=name, id=index.document_id(OTHER, "a"))
+    assert es_client.exists(index=name, id=index.document_id(DATASET, "b"))
+
+
+def test_delete_approved_also_deletes_the_named_sets_documents(search, population, es_client):
+    """A set approved in Postgres whose documents still say pending."""
+    assert search.delete_approved(population[0], ["a"], {OTHER}) == 2
+
+    name = index.index_name(population[0])
+    assert not es_client.exists(index=name, id=index.document_id(DATASET, "a"))
+    assert not es_client.exists(index=name, id=index.document_id(OTHER, "a"))
+    assert es_client.exists(index=name, id=index.document_id(DATASET, "b"))
+
+
+def test_changing_nobody_asks_nothing(search, group, mocker):
+    update = mocker.spy(search.client, "update_by_query")
+    delete = mocker.spy(search.client, "delete_by_query")
+
+    assert search.update_approved(group[0], []) == 0
+    assert search.delete_approved(group[0], []) == 0
+
+    update.assert_not_called()
+    delete.assert_not_called()

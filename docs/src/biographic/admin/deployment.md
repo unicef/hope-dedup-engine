@@ -7,6 +7,7 @@ Biographic deduplication runs in the same containers as the rest of the engine (
 - **Elasticsearch 9** — a cluster dedicated to biographic deduplication, separate from HOPE's. The local stack uses 9.5.4; HOPE runs 9.4.2, and the parity tests keep the scores comparable.
 - **The `analysis-phonetic` plugin** on every node. The phonetic name matching cannot be built without it. The engine checks for it before creating an index and fails the run with an explicit error if it is missing.
 - **Celery beat** running, for the daily cleanup of rejected documents.
+- **RabbitMQ**, shared with HOPE, and **one** `stream-listener` container, for the [changes HOPE sends](../integration/hope-changes.md) about approved people.
 
 Installing the plugin on the official image:
 
@@ -26,6 +27,22 @@ Soft-deleting a group does not remove its index. Registering the same program ag
 
 !!! warning "Recovering a missing index"
     PostgreSQL keeps the records and decisions used to build the searchable population. If an index is missing and the group has approved sets, processing refuses to create an empty index rather than silently miss those people. Use **Rebuild index** on the group in Django Admin to restore its approved and other indexed sets. The rebuild is additive and does not remove existing documents; rejected, canceled, pending and failed sets are not restored. On a multi-node cluster, use snapshots for faster recovery, or add replicas after creation (`PUT <index>/_settings {"number_of_replicas": 1}`), which does not change scores.
+
+## The stream-listener
+
+HOPE publishes changes to approved people to RabbitMQ; the `stream-listener` applies them to Postgres and the index. Run it from the engine's image with the `stream-listener` command, which declares the queue and starts listening:
+
+```console
+$ docker run … <image> stream-listener
+```
+
+It needs `STREAMING_BROKER_URL`, the database and `ELASTICSEARCH_HOST`, like a worker. Run **exactly one** replica: it applies one message at a time so that changes to a person are applied in order, and a second replica would break that. Start it in an environment before HOPE publishes there: the queue, `hope-dedup-engine:biographic_changes`, is created on its first start, and messages published before that do not reach it.
+
+- **Restart it whenever it exits.** It stops on purpose when the connection to RabbitMQ is lost, or when an outage outlasts RabbitMQ's `consumer_timeout`; the unacknowledged message waits in the queue for the next start.
+- **Add `timeout=10` to `STREAMING_BROKER_URL`.** django-streaming's default, half a second, also bounds connecting and RabbitMQ's flow control.
+- **Set `LOG_LEVEL=WARNING`**, or `INFO` to see one line per message applied. The default, `CRITICAL`, logs nothing; at `INFO` the Elasticsearch client also logs every request.
+
+The local `compose.yml` has a `rabbitmq` service (management UI on port 15672, `guest`/`guest`) and a `stream-listener` service.
 
 ## Migrations
 

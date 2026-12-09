@@ -43,6 +43,7 @@ dependencies = [
   "django-regex",
   "django-smart-env",
   "django-storages[azure]",
+  "django-streaming>=0.9",
   "django-svelte-jsoneditor",
   "djangorestframework",
   "dlib",

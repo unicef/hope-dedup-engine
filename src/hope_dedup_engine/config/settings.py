@@ -43,6 +43,7 @@ INSTALLED_APPS = (
     "django_celery_results",
     "drf_spectacular",
     "drf_spectacular_sidecar",
+    "streaming",
     "hope_dedup_engine.apps.api",
     "hope_dedup_engine.apps.biographic",
     "hope_dedup_engine.apps.faces",
@@ -224,3 +225,4 @@ from .fragments.root import *  # noqa
 from .fragments.sentry import *  # noqa
 from .fragments.social_auth import *  # noqa
 from .fragments.spectacular import *  # noqa
+from .fragments.streaming import *  # noqa

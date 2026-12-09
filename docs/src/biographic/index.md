@@ -11,7 +11,7 @@ It lives in the `biographic` app and is independent of the [biometric (face) ded
 | Section | For | Contents |
 |---------|-----|----------|
 | [Concepts](concepts/architecture.md) | Everyone | Architecture, the set lifecycle, data model, how a score is computed, and [sequence diagrams](concepts/sequence-diagrams.md) of every flow |
-| [Integration Guide](integration/index.md) | Developers of client systems | Authentication, the end-to-end API workflow, configuration, findings and statuses, notifications |
+| [Integration Guide](integration/index.md) | Developers of client systems | Authentication, the end-to-end API workflow, configuration, findings and statuses, notifications, and the [changes HOPE sends](integration/hope-changes.md) about approved people |
 | [Administration](admin/deployment.md) | Operators and admins | The Elasticsearch cluster, environment variables, settings, maintenance and troubleshooting |
 | [Development](development/project-structure.md) | Contributors | Code layout, conventions, and how to test against a real or fake Elasticsearch |
 

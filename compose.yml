@@ -89,6 +89,35 @@ services:
       exec celery -A hope_dedup_engine.config.celery flower --address=0.0.0.0
       "
 
+  stream-listener:
+    <<: *common
+    environment:
+      - STREAMING_BROKER_URL=${STREAMING_BROKER_URL:-rabbit://guest:guest@rabbitmq:5672/?vhost=/&timeout=10}
+    command: >
+      sh -c "
+      stream configure --queues &&
+      exec django-admin listen_biographic_changes
+      "
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    ports:
+      - ${RABBITMQ_PORT:-5672}:5672
+      - ${RABBITMQ_MANAGEMENT_PORT:-15672}:15672
+    restart: always
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      start_period: 10s
+      start_interval: 1s
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   db:
     image: postgres:16
     environment:
