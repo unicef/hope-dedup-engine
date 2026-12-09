@@ -5,13 +5,27 @@ from rest_framework.validators import UniqueValidator
 
 from hope_dedup_engine.apps.api.models.deduplication import REFERENCE_PK_LENGTH
 from hope_dedup_engine.apps.biographic.config import BiographicConfig
-from hope_dedup_engine.apps.biographic.models import NOTIFICATION_URL_LENGTH, BiographicFinding, BiographicSet
+from hope_dedup_engine.apps.biographic.models import (
+    BUSINESS_AREA_LENGTH,
+    NOTIFICATION_URL_LENGTH,
+    PROGRAM_CODE_LENGTH,
+    BiographicFinding,
+    BiographicSet,
+)
 from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS
 
 BIRTH_DATE_FIELD: Final[str] = "birth_date"
 FULL_NAME_FIELD: Final[str] = "full_name"
 
 MAX_RECORDS_PER_BATCH: Final[int] = 10_000
+
+# Fields the index holds as one exact term. Elasticsearch refuses a term over
+# 32,766 bytes, and would refuse the document every time it is sent again; the
+# cap keeps it well under that for any UTF-8 text, and far above a real value.
+KEYWORD_FIELDS: Final[frozenset[str]] = frozenset({"phone_no", "phone_no_alternative", "sex", "relationship"})
+KEYWORD_MAX_LENGTH: Final[int] = 1024
+# `BiographicChangeVersion.version` is a BigIntegerField.
+MAX_VERSION: Final[int] = 2**63 - 1
 
 DUPLICATE_IN_BATCH: Final[str] = "Duplicate reference_pk in this batch."
 
@@ -44,7 +58,11 @@ class BiographicPayloadSerializer(serializers.Serializer):
                 self.fields[name] = serializers.CharField(trim_whitespace=False)
             else:
                 self.fields[name] = serializers.CharField(
-                    required=False, allow_null=True, allow_blank=True, trim_whitespace=False
+                    required=False,
+                    allow_null=True,
+                    allow_blank=True,
+                    trim_whitespace=False,
+                    max_length=KEYWORD_MAX_LENGTH if name in KEYWORD_FIELDS else None,
                 )
 
 
@@ -73,6 +91,44 @@ class RecordsBatchSerializer(serializers.Serializer):
         if errors:
             raise serializers.ValidationError(errors)
         return records
+
+
+class PersonChangeSerializer(serializers.Serializer):
+    """One change HOPE made to an approved person, as it arrives from RabbitMQ.
+
+    An `upsert` carries the person's whole payload, not the fields that changed,
+    so applying it twice, or after a newer one was lost, is harmless.
+    """
+
+    UPSERT: Final[str] = "upsert"
+    DELETE: Final[str] = "delete"
+
+    op = serializers.ChoiceField(choices=(UPSERT, DELETE))
+    reference_pk = serializers.CharField(max_length=REFERENCE_PK_LENGTH, trim_whitespace=False)
+    # `default` keeps the key in `validated_data` when HOPE leaves it out.
+    version = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, max_value=MAX_VERSION, default=None
+    )
+    payload = BiographicPayloadSerializer(required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs["op"] == self.UPSERT and "payload" not in attrs:
+            raise serializers.ValidationError({"payload": ["Required for an upsert."]})
+        if attrs["op"] == self.DELETE:
+            attrs.pop("payload", None)
+        return attrs
+
+
+class ChangesMessageSerializer(serializers.Serializer):
+    """The envelope of a message: which program, and its changes.
+
+    Items are not validated here. Each one is validated on its own with
+    `PersonChangeSerializer`, so one bad item does not cost the others.
+    """
+
+    business_area = serializers.CharField(max_length=BUSINESS_AREA_LENGTH)
+    program_code = serializers.CharField(max_length=PROGRAM_CODE_LENGTH)
+    items = serializers.ListField(allow_empty=False)
 
 
 class RecordsBatchResultSerializer(serializers.Serializer):

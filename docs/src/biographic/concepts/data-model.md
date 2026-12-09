@@ -9,6 +9,7 @@ erDiagram
     BiographicSet ||--o{ BiographicFinding : "has results"
     BiographicSet ||--o{ BiographicJob : "processed by"
     BiographicRecord ||--o{ BiographicFinding : "scored record"
+    BiographicGroup ||--o{ BiographicChangeVersion : "HOPE's changes"
 
     BiographicGroup {
         bigint id PK "internal group ID"
@@ -35,6 +36,13 @@ erDiagram
         json payload "scoreable fields"
         string full_name "copy, for admin search"
         int payload_version
+        bool removed "deleted in HOPE"
+    }
+
+    BiographicChangeVersion {
+        string reference_pk "unique per group"
+        bigint version
+        bool removed
     }
 
     BiographicFinding {
@@ -86,6 +94,12 @@ One person. `reference_pk` is the client's identifier (a Country Workspace indiv
 | `sex`, `relationship` | Exact match. |
 
 The list lives in one place, `schemas.PAYLOAD_FIELDS`; the API serializer, the Elasticsearch mapping and the query are all checked against it.
+
+Once its set is approved, a record follows the [changes HOPE sends](../integration/hope-changes.md): an update replaces its `payload`, and a deletion sets `removed`. A removed record keeps its findings but is never indexed again.
+
+## BiographicChangeVersion
+
+The newest change HOPE sent for one approved person of a program, by `reference_pk`, so that an older change arriving later is skipped. It is kept per group rather than on the record, because people migrated from HOPE are in the index without a record.
 
 ## BiographicFinding
 

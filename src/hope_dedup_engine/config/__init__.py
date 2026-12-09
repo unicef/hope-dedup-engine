@@ -157,6 +157,15 @@ CONFIG: "dict[str, ConfigItem]" = {
         "Path to the synonyms file driving nickname equivalence (Bill/William) on `given_name`. "
         "When empty, the copy bundled with the biographic app is used.",
     ),
+    "STREAMING_BROKER_URL": (
+        str,
+        "console://",
+        "rabbit://guest:guest@localhost:5672/?vhost=/&timeout=10",
+        False,
+        "RabbitMQ URL the biographic listener consumes HOPE's changes from, e.g. "
+        "`rabbit://user:password@rabbitmq:5672/?vhost=/&exchange=django-streaming-broadcast`. "
+        "`amqp://` is accepted and rewritten to `rabbit://`. Only the `stream-listener` process uses it.",
+    ),
     "EMAIL_BACKEND": (str, "django.core.mail.backends.console.EmailBackend"),
     "EMAIL_HOST": (str, "", "", False, setting("email-host")),
     "EMAIL_HOST_USER": (str, "", "", False, setting("email-host-user")),

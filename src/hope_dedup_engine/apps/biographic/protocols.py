@@ -10,6 +10,9 @@ biographic deduplication issues, because both sides of the split depend on it.
 `index_exists` was added after the first version, so the service can tell a
 program that was never indexed from one whose index was lost. It raises when the
 index is there but its mapping cannot be used, rather than answering either way.
+`update_approved` and `delete_approved` were added for the changes HOPE sends
+about approved people (`services.changes`); they address a person by
+`reference_pk` across sets, because people migrated from HOPE have no set here.
 
 Settled with the interface:
 
@@ -32,6 +35,7 @@ Settled with the interface:
   set; the service always uses it, ``search`` stays for single lookups and tests
 """
 
+from collections.abc import Collection
 from typing import Protocol
 
 from hope_dedup_engine.apps.biographic.schemas import BiographicPayload, Hit
@@ -73,5 +77,9 @@ class BiographicSearch(Protocol):
     ) -> list[list[Hit]]: ...
 
     def set_status(self, group_id: int, dataset_id: str, status: str) -> int: ...
+
+    def update_approved(self, group_id: int, payloads: list[BiographicPayload]) -> int: ...
+
+    def delete_approved(self, group_id: int, reference_pks: list[str], dataset_ids: Collection[str] = ()) -> int: ...
 
     def delete_by_status(self, status: str) -> dict[str, int]: ...

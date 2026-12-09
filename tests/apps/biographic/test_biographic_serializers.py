@@ -2,7 +2,11 @@ import pytest
 
 from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS
 from hope_dedup_engine.apps.biographic.serializers import (
+    KEYWORD_FIELDS,
+    KEYWORD_MAX_LENGTH,
+    MAX_VERSION,
     BiographicPayloadSerializer,
+    PersonChangeSerializer,
     ProcessOverridesSerializer,
 )
 
@@ -65,6 +69,18 @@ def test_birth_date_must_be_an_iso_date(value):
 
 def test_birth_date_is_stored_as_a_canonical_iso_string():
     assert validated({"full_name": "Maria", "birth_date": "1990-5-15"})["birth_date"] == "1990-05-15"
+
+
+@pytest.mark.parametrize("name", sorted(KEYWORD_FIELDS))
+def test_exact_match_fields_are_capped_below_what_the_index_accepts(name):
+    assert name in errors({"full_name": "Maria", name: "x" * (KEYWORD_MAX_LENGTH + 1)})
+    assert validated({"full_name": "Maria", name: "x" * KEYWORD_MAX_LENGTH})[name]
+
+
+def test_a_version_must_fit_the_database():
+    change = {"op": "delete", "reference_pk": "p1"}
+    assert PersonChangeSerializer(data={**change, "version": MAX_VERSION}).is_valid()
+    assert not PersonChangeSerializer(data={**change, "version": MAX_VERSION + 1}).is_valid()
 
 
 def test_text_fields_reject_structures():

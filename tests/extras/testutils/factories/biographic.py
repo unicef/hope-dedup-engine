@@ -1,6 +1,7 @@
 import factory
 
 from hope_dedup_engine.apps.biographic.models import (
+    BiographicChangeVersion,
     BiographicFinding,
     BiographicGroup,
     BiographicJob,
@@ -67,3 +68,12 @@ class BiographicFindingFactory(AutoRegisterModelFactory):
 
     class Meta:
         model = BiographicFinding
+
+
+class BiographicChangeVersionFactory(AutoRegisterModelFactory):
+    group = factory.SubFactory(BiographicGroupFactory)
+    reference_pk = factory.Sequence(lambda n: f"cw-{n}")
+    version = 1
+
+    class Meta:
+        model = BiographicChangeVersion

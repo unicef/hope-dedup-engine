@@ -5,6 +5,7 @@ HOPE's scoring, and maintains their lifecycle status. It has no opinion on what 
 duplicate is: it returns scored hits, and the service classifies them.
 """
 
+from collections.abc import Collection
 from typing import Any
 
 from elasticsearch import BadRequestError, Elasticsearch
@@ -16,6 +17,17 @@ from hope_dedup_engine.apps.biographic.search import client, index, query
 INDEX_EXISTS_ERROR = "resource_already_exists_exception"
 
 SET_STATUS_SCRIPT = "ctx._source.status = params.status"
+
+# Overwrites the scoreable fields of each matched document with the person's new
+# values, keyed by reference_pk. Every field is sent, missing ones as null, so a
+# field HOPE cleared is cleared here too. Metadata is never touched.
+REPLACE_FIELDS_SCRIPT = (
+    "def person = params.people[ctx._source.reference_pk];"
+    "if (person == null) { ctx.op = 'noop'; return; }"
+    "for (entry in person.entrySet()) { ctx._source[entry.getKey()] = entry.getValue(); }"
+)
+
+APPROVED_STATUS = "approved"
 
 # Searches per msearch request. Each one is a full HOPE query, so the body is
 # large; 200 keeps a request well under a megabyte while cutting the round trips
@@ -208,6 +220,61 @@ class ElasticsearchBiographicSearch:
             refresh=True,
         )
         return int(response["updated"])
+
+    def update_approved(self, group_id: int, payloads: list[schemas.BiographicPayload]) -> int:
+        """Replace the scoreable fields of the approved documents of these people. Returns the number updated.
+
+        A person is found by `reference_pk`, whichever set put them in the index,
+        so people migrated from HOPE, who have no set here, are updated too. A
+        version conflict is raised, not skipped: the caller retries, and the
+        newer write is never lost.
+        """
+        if not payloads:
+            return 0
+        people = {
+            payload.reference_pk: {field: getattr(payload, field) for field in schemas.PAYLOAD_FIELDS}
+            for payload in payloads
+        }
+        response = self.client.update_by_query(
+            index=index.index_name(group_id),
+            query=self._approved_people(list(people)),
+            script={"source": REPLACE_FIELDS_SCRIPT, "lang": "painless", "params": {"people": people}},
+            refresh=True,
+        )
+        return int(response["updated"])
+
+    def delete_approved(self, group_id: int, reference_pks: list[str], dataset_ids: Collection[str] = ()) -> int:
+        """Delete these people from the population. Returns the number deleted.
+
+        Their approved documents go, and so do their documents in `dataset_ids`:
+        sets already approved in Postgres whose documents may still say pending,
+        because the task that mirrors the decision has not run yet. Left there,
+        that task would mark them approved and bring the people back. Pending
+        documents of a set still in review are left alone: they belong to that
+        review, not to the population.
+        """
+        if not reference_pks:
+            return 0
+        response = self.client.delete_by_query(
+            index=index.index_name(group_id),
+            query=self._approved_people(reference_pks, dataset_ids),
+            refresh=True,
+        )
+        return int(response["deleted"])
+
+    @staticmethod
+    def _approved_people(reference_pks: list[str], dataset_ids: Collection[str] = ()) -> dict[str, Any]:
+        population: list[dict[str, Any]] = [{"term": {"status": APPROVED_STATUS}}]
+        if dataset_ids:
+            population.append({"terms": {"dataset_id": sorted(dataset_ids)}})
+        return {
+            "bool": {
+                "filter": [
+                    {"terms": {"reference_pk": reference_pks}},
+                    {"bool": {"should": population, "minimum_should_match": 1}},
+                ]
+            }
+        }
 
     def delete_by_status(self, status: str) -> dict[str, int]:
         """Delete documents with `status` from every biographic index.

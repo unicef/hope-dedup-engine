@@ -110,6 +110,31 @@ class FakeBiographicSearch:
                 updated += 1
         return updated
 
+    def update_approved(self, group_id, payloads):
+        self._check("update_approved")
+        self.calls.append(("update_approved", len(payloads)))
+        people = {payload.reference_pk: payload for payload in payloads}
+        updated = 0
+        for doc in self.indexes[self.index_name(group_id)].values():
+            if doc.status == "approved" and doc.payload.reference_pk in people:
+                doc.payload = people[doc.payload.reference_pk]
+                updated += 1
+        return updated
+
+    def delete_approved(self, group_id, reference_pks, dataset_ids=()):
+        self._check("delete_approved")
+        self.calls.append(("delete_approved", len(reference_pks)))
+        docs = self.indexes[self.index_name(group_id)]
+        doomed = [
+            key
+            for key, doc in docs.items()
+            if (doc.status == "approved" or doc.dataset_id in set(dataset_ids))
+            and doc.payload.reference_pk in set(reference_pks)
+        ]
+        for key in doomed:
+            del docs[key]
+        return len(doomed)
+
     def delete_by_status(self, status):
         self.calls.append(("delete_by_status", status))
         deleted = {}

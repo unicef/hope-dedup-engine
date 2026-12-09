@@ -1,0 +1,105 @@
+# Changes to Approved People (RabbitMQ)
+
+Once a set is approved, its people are the program's **population**: every later set is checked against them. When HOPE changes one of these people, the population has to follow. HOPE does not write to the biographic index. It publishes the change to RabbitMQ, and the engine applies it:
+
+```
+change in HOPE → message to RabbitMQ → stream-listener → Postgres, then Elasticsearch → acknowledged
+```
+
+Only approved people concern the engine. A person still in a set awaiting a decision is not part of the population, so nothing needs to be sent for them.
+
+## What to send
+
+Send a message when, for an approved individual:
+
+- one of the biographic fields changes: `given_name`, `family_name`, `full_name`, `middle_name`, `birth_date`, `phone_no`, `phone_no_alternative`, `sex`, `relationship`;
+- the individual is deleted.
+
+Changes to any other field need no message. Bulk edits and bulk deletions go in the same messages as single ones.
+
+## Transport
+
+It uses the same [django-streaming](https://pypi.org/project/django-streaming/) setup as Country Workspace:
+
+| | |
+|---|---|
+| Exchange | `django-streaming-broadcast` (topic, durable), or the one named by `exchange=` in the broker URL |
+| Routing key | `hde.biographic.individuals` |
+| Queue | `hope-dedup-engine:biographic_changes`, durable, created by the engine's `stream-listener` on start |
+
+Publish with persistent delivery, which django-streaming does. A message published before the queue exists goes to the exchange's unrouted queue, not to the engine, so the engine's `stream-listener` must have run once in an environment before HOPE starts publishing there.
+
+django-streaming's `publish()` does not raise when it fails: it logs and returns `False`, and the message is gone. Check the result, and keep the change to send again until it returns `True`. Add `timeout=10` to the broker URL: the default, half a second, covers connecting too, and a connection that takes longer fails the publish.
+
+!!! warning "Message expiry"
+    django-streaming gives every published message an expiry, `MESSAGE_TTL` in the publisher's `STREAMING` settings, two days by default. A message still queued when it expires is dropped, and the change is lost. Set it on HOPE's side to longer than the longest outage the engine could have, for example 14 days.
+
+## Message
+
+The django-streaming event's `payload` is one program's changes:
+
+```json
+{
+  "business_area": "afghanistan",
+  "program_code": "abc1",
+  "items": [
+    {
+      "op": "upsert",
+      "reference_pk": "4fd5c3a2-…",
+      "version": 1733740123456789,
+      "payload": {
+        "full_name": "Maria Gonzales",
+        "given_name": "Maria",
+        "family_name": "Gonzales",
+        "birth_date": "1990-05-15",
+        "sex": "FEMALE"
+      }
+    },
+    {"op": "delete", "reference_pk": "9a1e…", "version": 1733740123999999}
+  ]
+}
+```
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `business_area`, `program_code` | yes | The program, as in the [REST API](index.md#addressing-a-program); case does not matter. |
+| `items` | yes, not empty | The changes. Up to 1,000 per message is recommended; a larger one is applied 1,000 at a time. |
+| `items[].op` | yes | `upsert` for a changed person, `delete` for a deleted one. |
+| `items[].reference_pk` | yes | The `reference_pk` the person was sent to the engine with: the Country Workspace individual id, or the HOPE id for people migrated from HOPE. |
+| `items[].version` | recommended | A number that grows with every change to the person, such as HOPE's `Individual.version`. See [Ordering](#ordering). |
+| `items[].payload` | for `upsert` | The person's **complete** biographic fields, as in [a record upload](workflow.md): `full_name` is required, other fields are optional, and keys outside the list are ignored. A field left out is cleared. `phone_no`, `phone_no_alternative`, `sex` and `relationship` are at most 1,024 characters. |
+
+Send the whole payload, not the fields that changed: applying a change twice, or after an older one, then gives the right result.
+
+## What the engine does
+
+For each person, in one message:
+
+- **upsert**: the person's approved record is updated in Postgres, then the document is updated in the index. For a person migrated from HOPE, who has no record, only the document is updated. A person with a record who was deleted earlier is restored; a person migrated from HOPE who was deleted is not, since nothing here holds them any more: send them in a set again.
+- **delete**: the person's document is removed from the index, and the record is kept, for its findings, marked **removed**. A rebuild of the index leaves removed people out. A set approved a moment ago, whose documents may not say approved yet, is covered too.
+
+Postgres is changed first, so a rebuild of the index never restores what HOPE changed. Findings that sets already have are not recomputed.
+
+The message is acknowledged only once all of it is applied. Until then it stays in the queue: if the listener stops, the broker hands the message over again, and applying it a second time does no harm.
+
+Some cases are acknowledged without changing anything:
+
+| Case | Result |
+|------|--------|
+| A program the engine does not know, or one that was deleted | Nothing to change. Logged as a warning. |
+| A `reference_pk` that is not in the program's population | Nothing to change for that person. |
+| An item that fails validation | Skipped and logged as an error, with the reason; the rest of the message is applied. |
+| A message that is not JSON, or has no program or items | Dropped and reported to Sentry. |
+| The program has no index, or one whose mapping is outdated | Postgres is changed; the index takes the change at its next rebuild. |
+
+## Ordering
+
+The engine applies one message at a time, in the order the queue holds them. HOPE may still publish from several workers, so an older change can arrive after a newer one. With `version`, the engine keeps the highest version applied per person and skips any change with a lower one; an equal version is applied again. Without `version`, the change that arrives last wins.
+
+Within one message, the item with the highest version wins for each person, or the last one when there are no versions.
+
+## Failures
+
+If Postgres or Elasticsearch is unavailable, the listener keeps the message and tries again after 2 s, then 4 s, doubling up to once a minute, for as long as it takes. Messages behind it wait: changes are never applied out of order. The failure is reported to Sentry on the first attempt and every tenth one after.
+
+RabbitMQ takes a delivery back if it is not acknowledged within its `consumer_timeout`, 30 minutes by default. In a longer outage the listener then stops, the message returns to the head of the queue, and the restarted listener goes on trying. Nothing is lost or reordered.

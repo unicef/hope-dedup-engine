@@ -24,6 +24,7 @@ def protocol_methods() -> list[str]:
 def test_the_protocol_declares_the_methods_we_expect():
     """A method silently vanishing from the contract would make the parametrised test pass vacuously."""
     assert protocol_methods() == [
+        "delete_approved",
         "delete_by_status",
         "ensure_index",
         "index_exists",
@@ -32,6 +33,7 @@ def test_the_protocol_declares_the_methods_we_expect():
         "search",
         "search_many",
         "set_status",
+        "update_approved",
     ]
 
 
