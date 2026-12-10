@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from django import forms
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 
 from hope_dedup_engine.apps.biographic.config import BiographicConfig, get_default_group_settings
 from hope_dedup_engine.apps.biographic.models import BiographicGroup, BiographicSet
@@ -31,7 +31,11 @@ ANOTHER_SET_ACTIVE = "Set {pk} is already {state} in this program; only one set 
 
 def _form_field(meta: Mapping[str, Any]) -> forms.Field:
     field_class = forms.FloatField if meta["kind"] is float else forms.IntegerField
-    return field_class(required=True, validators=[MinValueValidator(meta["min_value"])], help_text=meta["help_text"])
+    return field_class(
+        required=True,
+        validators=[MinValueValidator(meta["min_value"]), MaxValueValidator(meta["max_value"])],
+        help_text=meta["help_text"],
+    )
 
 
 class BiographicGroupSettingsForm(GroupModelForm):

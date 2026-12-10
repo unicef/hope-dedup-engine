@@ -6,8 +6,8 @@ Two settings control a run. Each program stores its own values; a client can ove
 
 | Parameter | Default | Effect |
 |-----------|---------|--------|
-| `duplicate_score` | 6.0 | Pairs scoring at or above this are duplicates. It is also the Elasticsearch `min_score`, so nothing below it is ever returned or stored. Higher means stricter. HOPE's default. Minimum 0. |
-| `max_hits` | 100 | Maximum matches returned per person, best first. A person who reaches it is counted as *truncated* in the run log. Minimum 1. |
+| `duplicate_score` | 6.0 | Pairs scoring at or above this are duplicates. It is also the Elasticsearch `min_score`, so nothing below it is ever returned or stored. Higher means stricter. HOPE's default. From 0 to 1,000. |
+| `max_hits` | 100 | Maximum matches returned per person, best first. A person who reaches it is counted as *truncated* in the run log. From 1 to 1,000. |
 
 See the [scoring pipeline](../concepts/pipeline.md) for what a score is made of, and why matching given and family names alone already reaches 6.0.
 

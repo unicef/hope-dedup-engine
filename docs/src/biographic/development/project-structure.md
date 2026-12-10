@@ -35,7 +35,7 @@ src/hope_dedup_engine/apps/biographic/
 - `models.py` — read first. `BiographicSet.VALID_TRANSITIONS`, `ACTIVE_STATES` and the `unique_active_biographic_set_per_group` constraint are the lifecycle; the [lifecycle](../concepts/lifecycle.md) and [data model](../concepts/data-model.md) pages describe them.
 - `services/lifecycle.py` — every client action, with its checks and rollback. Raises domain errors, never HTTP ones, so the rules hold for views, admin and tests alike.
 - `celery_tasks.py` — the biometric `find_duplicates` skeleton around `services/process.py`: state changes, notifications, run log, Sentry, and releasing the lock in `finally`.
-- `config.py` — the single source of tunable settings. Field metadata (`kind`, `min_value`, `help_text`) drives the per-run override serializer and the admin form; adding a setting here, and its `DEFAULT_BIOGRAPHIC_*` key in `config/fragments/constance.py`, is all it takes.
+- `config.py` — the single source of tunable settings. Field metadata (`kind`, `min_value`, `max_value`, `help_text`) drives the per-run override serializer and the admin form; adding a setting here, its bounds in `limits.py`, and its bounded `DEFAULT_BIOGRAPHIC_*` key in `config/fragments/constance.py`, is all it takes.
 
 ## The search library
 

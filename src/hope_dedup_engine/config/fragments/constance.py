@@ -3,6 +3,12 @@ from hope_dedup_engine.apps.api.const import (
     DISTANCE_METRIC_CHOICES,
     RECOGNITION_MODEL_CHOICES,
 )
+from hope_dedup_engine.apps.biographic.limits import (
+    MAX_DUPLICATE_SCORE,
+    MAX_MAX_HITS,
+    MIN_DUPLICATE_SCORE,
+    MIN_MAX_HITS,
+)
 from hope_dedup_engine.apps.security.constants import DEFAULT_GROUP_NAME
 from .. import env
 
@@ -75,12 +81,12 @@ CONSTANCE_CONFIG = {
     "DEFAULT_BIOGRAPHIC_DUPLICATE_SCORE": (
         6.0,
         "Biographic pairs scoring at or above this are duplicates. Also the Elasticsearch min_score. HOPE's default.",
-        float,
+        "biographic_duplicate_score",
     ),
     "DEFAULT_BIOGRAPHIC_MAX_HITS": (
         100,
         "Maximum matches Elasticsearch returns per biographic record.",
-        int,
+        "biographic_max_hits",
     ),
     "NEW_USER_IS_STAFF": (False, "Set any new user as staff", bool),
     "NEW_USER_DEFAULT_GROUP": (
@@ -140,6 +146,15 @@ CONSTANCE_CONFIG_FIELDSETS = {
 }
 
 CONSTANCE_ADDITIONAL_FIELDS = {
+    # Copied into every new program's settings, so bounded like them.
+    "biographic_duplicate_score": [
+        "django.forms.FloatField",
+        {"min_value": MIN_DUPLICATE_SCORE, "max_value": MAX_DUPLICATE_SCORE},
+    ],
+    "biographic_max_hits": [
+        "django.forms.IntegerField",
+        {"min_value": MIN_MAX_HITS, "max_value": MAX_MAX_HITS},
+    ],
     "email": [
         "django.forms.EmailField",
         {},
