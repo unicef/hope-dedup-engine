@@ -9,7 +9,6 @@ erDiagram
     BiographicSet ||--o{ BiographicFinding : "has results"
     BiographicSet ||--o{ BiographicJob : "processed by"
     BiographicRecord ||--o{ BiographicFinding : "scored record"
-    BiographicGroup ||--o{ BiographicChangeVersion : "HOPE's changes"
 
     BiographicGroup {
         bigint id PK "internal group ID"
@@ -40,7 +39,9 @@ erDiagram
     }
 
     BiographicChangeVersion {
-        string reference_pk "unique per group"
+        string business_area "lowercased slug"
+        string program_code "lowercased"
+        string reference_pk "unique per program"
         bigint version
         bool removed
     }
@@ -99,14 +100,14 @@ Once its set is approved, a record follows the [changes HOPE sends](../integrati
 
 ## BiographicChangeVersion
 
-The newest change HOPE sent for one approved person of a program, by `reference_pk`, so that an older change arriving later is skipped. It is kept per group rather than on the record, because people migrated from HOPE are in the index without a record.
+The newest change HOPE sent for one person of a program, by `reference_pk`, so that an older change arriving later is skipped. It is kept per program, not per group or record: a person [HOPE exported](../integration/hope-population.md) has no record, and their program often has no group yet.
 
 ## BiographicFinding
 
 One scored pair, seen from one side: a record of the set and the person it matched.
 
-- `matched_reference_pk` is a string, not a foreign key: a population match belongs to another set, possibly migrated from HOPE.
-- `scope` is `batch` when the match is in the same set, `population` when it is in an approved set.
+- `matched_reference_pk` is a string, not a foreign key: a population match belongs to another set, or to [HOPE's exported population](../integration/hope-population.md).
+- `scope` is `batch` when the match is in the same set, `population` when it is in an approved set or HOPE's exported population.
 - `proximity_to_score` is `score` minus the threshold in force for that run.
 - `config` is the settings snapshot used for the run.
 
@@ -127,4 +128,4 @@ Each record becomes one document in the program's index, with id `{dataset_id}:{
 | `business_area`, `program_code` | the program |
 | `status` | `pending` while the set is in flight, `approved` once approved, `rejected` once rejected or canceled |
 
-Only `pending` documents of the set being processed and `approved` documents are ever searched. `dataset_id = 0` is reserved for documents migrated from HOPE.
+Only `pending` documents of the set being processed and `approved` documents are ever searched. People HOPE exported are in a separate index per program, with `dataset_id` `hope`: see [HOPE's existing population](../integration/hope-population.md).

@@ -1,3 +1,5 @@
+import fnmatch
+
 import pytest
 
 from hope_dedup_engine.apps.biographic import schemas
@@ -18,6 +20,32 @@ def test_index_name_uses_group_id(es_settings):
 
 def test_index_pattern_covers_every_group(es_settings):
     assert index.index_pattern() == "test_biographic_*"
+
+
+def test_hope_index_name_is_the_program_lowercased(es_settings):
+    assert index.hope_index_name("Afghanistan", "AB12") == "test_hope_biographic_afghanistan.ab12"
+
+
+@pytest.mark.parametrize(("first", "second"), [(("a_b", "c"), ("a", "b_c")), (("a-b", "c"), ("a", "b-c"))])
+def test_two_programs_never_share_a_hope_index(es_settings, first, second):
+    """Slugs and codes cannot contain `.`, so the separator cannot be part of either."""
+    assert index.hope_index_name(*first) != index.hope_index_name(*second)
+
+
+def test_cleanup_by_pattern_never_matches_a_hope_index(es_settings):
+    assert not fnmatch.fnmatchcase(index.hope_index_name("afg", "ab12"), index.index_pattern())
+
+
+def test_the_hope_template_carries_this_versions_settings_and_mapping(es_settings):
+    template = index.hope_template()
+
+    assert template["index_patterns"] == ["test_hope_biographic_*"]
+    assert fnmatch.fnmatchcase(index.hope_index_name("afg", "ab12"), template["index_patterns"][0])
+    assert template["template"]["settings"] == index.index_settings()
+    mappings = template["template"]["mappings"]
+    assert mappings["properties"] == index.index_mapping()["properties"]
+    assert mappings["dynamic"] == "strict"
+    assert mappings["_meta"] == {"owner": "hope", "contract": index.HOPE_CONTRACT}
 
 
 def test_similarity_script_is_hopes(es_settings):

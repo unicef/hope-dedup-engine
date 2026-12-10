@@ -26,7 +26,9 @@ def test_the_protocol_declares_the_methods_we_expect():
     assert protocol_methods() == [
         "delete_approved",
         "delete_by_status",
+        "delete_hope_population",
         "ensure_index",
+        "hope_population",
         "index_exists",
         "index_records",
         "refresh",
@@ -34,6 +36,7 @@ def test_the_protocol_declares_the_methods_we_expect():
         "search_many",
         "set_status",
         "update_approved",
+        "update_hope_population",
     ]
 
 

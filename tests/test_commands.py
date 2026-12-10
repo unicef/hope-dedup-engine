@@ -6,10 +6,17 @@ from unittest import mock
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
+from hope_dedup_engine.apps.biographic.search.backend import ElasticsearchBiographicSearch
 from hope_dedup_engine.apps.core.management.commands import upgrade as upgrade_cmd
 from testutils.factories import SuperUserFactory
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def install_hope_template(mocker):
+    """`upgrade` installs the HOPE population template; these tests must not reach a real cluster."""
+    return mocker.patch.object(ElasticsearchBiographicSearch, "install_hope_template")
 
 
 @pytest.fixture
@@ -82,6 +89,54 @@ def test_upgrade(verbosity, migrate, monkeypatch, environment):
             verbosity=verbosity,
         )
     assert "error" not in str(out.getvalue())
+
+
+def upgrade_quietly(environment, **options):
+    out = StringIO()
+    with mock.patch.dict(os.environ, environment, clear=True):
+        call_command("upgrade", stdout=out, check=False, sync_models=False, static=False, migrate=False, **options)
+    return out.getvalue()
+
+
+@pytest.fixture
+def admin():
+    return SuperUserFactory()
+
+
+def test_upgrade_installs_the_hope_population_template(admin, environment, install_hope_template, settings):
+    settings.ELASTICSEARCH_HOST = "http://es.example.org:9200"
+
+    output = upgrade_quietly(environment)
+
+    install_hope_template.assert_called_once_with()
+    assert "Install the HOPE population index template" in output
+
+
+def test_upgrade_can_leave_the_hope_population_template_out(admin, environment, install_hope_template, settings):
+    settings.ELASTICSEARCH_HOST = "http://es.example.org:9200"
+
+    upgrade_quietly(environment, hope_template=False)
+
+    install_hope_template.assert_not_called()
+
+
+def test_upgrade_without_a_cluster_skips_the_hope_population_template(
+    admin, environment, install_hope_template, settings
+):
+    settings.ELASTICSEARCH_HOST = ""
+
+    output = upgrade_quietly(environment)
+
+    install_hope_template.assert_not_called()
+    assert "HOPE population template not installed" in output
+
+
+def test_a_cluster_that_refuses_the_template_stops_the_upgrade(admin, environment, install_hope_template, settings):
+    settings.ELASTICSEARCH_HOST = "http://es.example.org:9200"
+    install_hope_template.side_effect = ConnectionError("refused")
+
+    with pytest.raises(SystemExit):
+        upgrade_quietly(environment)
 
 
 def test_upgrade_noadmin(db, mocked_responses, environment):

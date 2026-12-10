@@ -71,7 +71,8 @@ class BiographicFindingFactory(AutoRegisterModelFactory):
 
 
 class BiographicChangeVersionFactory(AutoRegisterModelFactory):
-    group = factory.SubFactory(BiographicGroupFactory)
+    business_area = "afg"
+    program_code = factory.Sequence(lambda n: f"prog{n}")
     reference_pk = factory.Sequence(lambda n: f"cw-{n}")
     version = 1
 

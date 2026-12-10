@@ -9,6 +9,7 @@ Shared with the service issues, so a change here needs their assignees to agree.
 """
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 # The authoritative list of scoreable fields. The API serializer validates
 # against this, and the ES mapping mirrors it. Neither may drift from it.
@@ -25,6 +26,13 @@ PAYLOAD_FIELDS = (
 )
 
 PAYLOAD_VERSION = 1
+
+
+class ProgramKey(NamedTuple):
+    """One program, as HOPE and the API name it: lowercased business area slug and program code."""
+
+    business_area: str
+    program_code: str
 
 
 @dataclass(frozen=True)

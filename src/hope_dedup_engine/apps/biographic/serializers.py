@@ -4,6 +4,7 @@ from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
 
 from hope_dedup_engine.apps.api.models.deduplication import REFERENCE_PK_LENGTH
+from hope_dedup_engine.apps.biographic import phones
 from hope_dedup_engine.apps.biographic.config import BiographicConfig
 from hope_dedup_engine.apps.biographic.models import (
     BUSINESS_AREA_LENGTH,
@@ -44,12 +45,20 @@ class IsoDateField(serializers.DateField):
         return super().to_internal_value(value).isoformat()
 
 
+class PhoneField(serializers.CharField):
+    """A phone, stored as HOPE stores it (`phones.normalize`), so the same number matches on both sides."""
+
+    def to_internal_value(self, data: Any) -> str:
+        return phones.normalize(super().to_internal_value(data))
+
+
 class BiographicPayloadSerializer(serializers.Serializer):
     """One person's scoreable fields, generated from `schemas.PAYLOAD_FIELDS`.
 
     Keys outside that list are dropped rather than rejected: a client may hold more
     about a person than we score. Values are stored as sent - no trimming - so a
-    payload reads back exactly as it was posted.
+    payload reads back exactly as it was posted. Phones are the exception: they
+    are written the way HOPE writes them (`phones.normalize`).
 
     `full_name` is the one required field. The upstream services always send it, and
     the name query falls back to it whenever given or family name is missing, so a
@@ -66,7 +75,8 @@ class BiographicPayloadSerializer(serializers.Serializer):
                     trim_whitespace=False, max_length=FULL_NAME_MAX_LENGTH, validators=[_not_blank]
                 )
             else:
-                self.fields[name] = serializers.CharField(
+                field_class = PhoneField if name in phones.PHONE_FIELDS else serializers.CharField
+                self.fields[name] = field_class(
                     required=False,
                     allow_null=True,
                     allow_blank=True,

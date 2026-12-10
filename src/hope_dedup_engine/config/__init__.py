@@ -147,7 +147,8 @@ CONFIG: "dict[str, ConfigItem]" = {
         "",
         False,
         "Prefix prepended to every biographic index name, so that several environments can share "
-        "one cluster. Index names are `{prefix}biographic_{business_area}_{program_code}`.",
+        "one cluster. Index names are `{prefix}biographic_{group id}`, and "
+        "`{prefix}hope_biographic_{business_area}.{program_code}` for the population HOPE exports.",
     ),
     "ELASTICSEARCH_SYNONYMS_FILE": (
         str,

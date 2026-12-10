@@ -65,8 +65,21 @@ class IndexMappingError(RuntimeError):
         # Short enough for `BiographicSet.error`, where the failed run reports it.
         super().__init__(
             f"Index {name} maps `{field}` as {found or 'nothing'}, not {expected}. Delete it and rebuild it "
-            "from the admin; HOPE has to send again the documents it put there."
+            "from the admin."
         )
+        self.name = name
+
+
+class HopeIndexError(RuntimeError):
+    """A program's HOPE population index exists but cannot be searched as it is.
+
+    It was not built from this deployment's template, or from an older version of
+    it, so its scores would not be comparable. Only HOPE can fix it, by exporting
+    the population again.
+    """
+
+    def __init__(self, name: str, problem: str) -> None:
+        super().__init__(f"HOPE population index {name} {problem}. HOPE has to export the population again.")
         self.name = name
 
 
@@ -93,13 +106,50 @@ class ElasticsearchBiographicSearch:
         return True
 
     def _check_mapping(self, name: str) -> None:
+        for field, found, expected in self._key_field_mismatches(self._mappings(name)):
+            raise IndexMappingError(name, field, found, expected)
+
+    def _mappings(self, name: str) -> dict[str, Any]:
+        # Keyed by the concrete index, which differs from `name` when it is an alias.
         response = self.client.indices.get_mapping(index=name)
-        properties = next(iter(response.values()))["mappings"].get("properties", {})
+        return next(iter(response.values()))["mappings"]
+
+    @staticmethod
+    def _key_field_mismatches(mappings: dict[str, Any]) -> list[tuple[str, str | None, str]]:
+        properties = mappings.get("properties", {})
+        mismatches = []
         for field in index.KEY_FIELDS:
             expected = index.index_mapping()["properties"][field]["type"]
             found = properties.get(field, {}).get("type")
             if found != expected:
-                raise IndexMappingError(name, field, found, expected)
+                mismatches.append((field, found, expected))
+        return mismatches
+
+    def install_hope_template(self) -> None:
+        """Install or replace the template HOPE population indexes are created from.
+
+        Idempotent; run on every deploy, so a HOPE index created afterwards gets
+        this version's settings. Indexes created earlier keep theirs.
+        """
+        client.verify_phonetic_plugin(self.client)
+        self.client.indices.put_index_template(name=index.hope_template_name(), **index.hope_template())
+
+    def hope_population(self, program: schemas.ProgramKey) -> int | None:
+        """Return how many people a program's HOPE population index holds, or None if HOPE exported none.
+
+        Raises `HopeIndexError` when the index is there but was not built from
+        this version's template: searching it would score wrongly.
+        """
+        name = index.hope_index_name(*program)
+        if not self.client.indices.exists(index=name):
+            return None
+        mappings = self._mappings(name)
+        meta = mappings.get("_meta")
+        if meta != index.hope_meta():
+            raise HopeIndexError(name, f"has _meta {meta}, not {index.hope_meta()}")
+        for field, found, expected in self._key_field_mismatches(mappings):
+            raise HopeIndexError(name, f"maps `{field}` as {found or 'nothing'}, not {expected}")
+        return int(self.client.count(index=name)["count"])
 
     def ensure_index(self, group_id: int) -> str:
         """Create the index for one biographic group if it is not there yet."""
@@ -154,22 +204,38 @@ class ElasticsearchBiographicSearch:
         """Make newly indexed documents searchable. HOPE's `ensure_index_ready`."""
         self.client.indices.refresh(index=index.index_name(group_id))
 
-    def search(
+    @staticmethod
+    def _search_target(group_id: int, hope_program: schemas.ProgramKey | None) -> str:
+        """Name the indexes one search covers: the group's, and the program's HOPE population if asked.
+
+        The HOPE index is asked for only once the caller has found it
+        (`hope_population`), so a missing one fails the search loudly rather than
+        being skipped. The scripted similarity ignores term rarity, so scores from
+        the two indexes are directly comparable.
+        """
+        names = [index.index_name(group_id)]
+        if hope_program is not None:
+            names.append(index.hope_index_name(*hope_program))
+        return ",".join(names)
+
+    def search(  # noqa: PLR0913, PLR0917 - the protocol's search, plus the HOPE population
         self,
         group_id: int,
         payload: schemas.BiographicPayload,
         min_score: float,
         dataset_id: str,
         size: int = 100,
+        hope_program: schemas.ProgramKey | None = None,
     ) -> list[schemas.Hit]:
         """Return scored matches for one record, best first.
 
         One search spans the caller's pending dataset and the approved
-        population; each hit says which side it came from.
+        population, and the program's HOPE population when `hope_program` is
+        given; each hit says which side it came from.
         """
         body = query.build_query(payload, min_score=min_score, dataset_id=dataset_id, size=size)
         response = self.client.search(
-            index=index.index_name(group_id),
+            index=self._search_target(group_id, hope_program),
             query=body["query"],
             size=body["size"],
             min_score=body["min_score"],
@@ -177,13 +243,14 @@ class ElasticsearchBiographicSearch:
         )
         return [self._to_hit(hit) for hit in response["hits"]["hits"]]
 
-    def search_many(
+    def search_many(  # noqa: PLR0913, PLR0917 - the protocol's search, plus the HOPE population
         self,
         group_id: int,
         payloads: list[schemas.BiographicPayload],
         min_score: float,
         dataset_id: str,
         size: int = 100,
+        hope_program: schemas.ProgramKey | None = None,
     ) -> list[list[schemas.Hit]]:
         """Return `search` results for every payload, in input order.
 
@@ -191,7 +258,7 @@ class ElasticsearchBiographicSearch:
         is built exactly as `search` builds it, so the hits are identical; only
         the number of round trips changes.
         """
-        name = index.index_name(group_id)
+        name = self._search_target(group_id, hope_program)
         results: list[list[schemas.Hit]] = []
         for start in range(0, len(payloads), MSEARCH_CHUNK_SIZE):
             searches: list[dict[str, Any]] = []
@@ -224,11 +291,32 @@ class ElasticsearchBiographicSearch:
     def update_approved(self, group_id: int, payloads: list[schemas.BiographicPayload]) -> int:
         """Replace the scoreable fields of the approved documents of these people. Returns the number updated.
 
-        A person is found by `reference_pk`, whichever set put them in the index,
-        so people migrated from HOPE, who have no set here, are updated too. A
-        version conflict is raised, not skipped: the caller retries, and the
+        A person is found by `reference_pk`, whichever set put them in the index.
+        A version conflict is raised, not skipped: the caller retries, and the
         newer write is never lost.
         """
+        return self._replace_fields(index.index_name(group_id), payloads)
+
+    def update_hope_population(self, program: schemas.ProgramKey, payloads: list[schemas.BiographicPayload]) -> int:
+        """`update_approved` for the people in a program's HOPE population index. Returns the number updated.
+
+        Only documents already there change: a person HOPE did not export is not
+        added.
+        """
+        return self._replace_fields(index.hope_index_name(*program), payloads)
+
+    def delete_hope_population(self, program: schemas.ProgramKey, reference_pks: list[str]) -> int:
+        """Delete these people from a program's HOPE population index. Returns the number deleted."""
+        if not reference_pks:
+            return 0
+        response = self.client.delete_by_query(
+            index=index.hope_index_name(*program),
+            query=self._approved_people(reference_pks),
+            refresh=True,
+        )
+        return int(response["deleted"])
+
+    def _replace_fields(self, name: str, payloads: list[schemas.BiographicPayload]) -> int:
         if not payloads:
             return 0
         people = {
@@ -236,7 +324,7 @@ class ElasticsearchBiographicSearch:
             for payload in payloads
         }
         response = self.client.update_by_query(
-            index=index.index_name(group_id),
+            index=name,
             query=self._approved_people(list(people)),
             script={"source": REPLACE_FIELDS_SCRIPT, "lang": "painless", "params": {"people": people}},
             refresh=True,

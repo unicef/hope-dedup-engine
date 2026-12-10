@@ -17,6 +17,7 @@ from hope_dedup_engine.apps.biographic.models import (
     BiographicRecord,
     BiographicSet,
 )
+from hope_dedup_engine.apps.biographic.schemas import ProgramKey
 from hope_dedup_engine.apps.biographic.search.backend import IndexMappingError
 from hope_dedup_engine.apps.biographic.services import changes, process
 
@@ -24,8 +25,8 @@ pytestmark = pytest.mark.django_db
 
 State = BiographicSet.State
 
-# What HOPE puts in the index for people it migrated: no set here, no record.
-MIGRATED_DATASET = "0"
+# The program the messages are about, as the group and HOPE's index name it.
+PROGRAM = ProgramKey("afg", "prog1")
 
 OLD_PAYLOAD = {"full_name": "Maria Gonzalez", "given_name": "Maria", "family_name": "Gonzalez"}
 NEW_PAYLOAD = {"full_name": "Maria Gonzales", "given_name": "Maria", "family_name": "Gonzales"}
@@ -81,18 +82,16 @@ def in_review(group, search, approved) -> BiographicSet:
 
 
 @pytest.fixture
-def migrated(group, search) -> str:
-    """A person HOPE migrated straight into the index, with no record here."""
-    search.ensure_index(group.pk)
-    search.index_records(
-        group.pk,
-        group.business_area,
-        group.program_code,
-        MIGRATED_DATASET,
-        [make_payload("m1", **OLD_PAYLOAD)],
-        "approved",
-    )
+def exported(search) -> str:
+    """A person HOPE exported into the program's HOPE index: no set, no record, maybe no group here."""
+    search.export_hope_population(PROGRAM, make_payload("m1", **OLD_PAYLOAD), make_payload("m2", **OLD_PAYLOAD))
     return "m1"
+
+
+def ledger(reference_pk: str) -> BiographicChangeVersion:
+    return BiographicChangeVersion.objects.get(
+        business_area=PROGRAM.business_area, program_code=PROGRAM.program_code, reference_pk=reference_pk
+    )
 
 
 @pytest.fixture
@@ -129,12 +128,12 @@ def test_an_update_clears_the_fields_hope_cleared(apply, approved, search, group
     assert documents(search, group)[f"{approved.pk}:p1"].given_name is None
 
 
-def test_an_update_reaches_a_person_migrated_from_hope(apply, migrated, search, group):
-    result = apply(upsert(migrated))
+def test_an_update_reaches_a_person_hope_exported(apply, exported, search, group):
+    result = apply(upsert(exported))
 
-    assert documents(search, group)[f"{MIGRATED_DATASET}:m1"].family_name == "Gonzales"
-    assert result.records_updated == 0
-    assert result.documents_updated == 1
+    assert search.hope_documents(PROGRAM)["m1"].family_name == "Gonzales"
+    assert search.hope_documents(PROGRAM)["m2"].family_name == "Gonzalez"
+    assert (result.records_updated, result.documents_updated, result.hope_documents_updated) == (0, 0, 1)
 
 
 def test_a_deletion_removes_the_document_and_marks_the_record(apply, approved, finding, search, group):
@@ -148,11 +147,71 @@ def test_a_deletion_removes_the_document_and_marks_the_record(apply, approved, f
     assert result.documents_deleted == 1
 
 
-def test_a_deletion_reaches_a_person_migrated_from_hope(apply, migrated, search, group):
-    result = apply(delete(migrated))
+def test_a_deletion_reaches_a_person_hope_exported(apply, exported, search, group):
+    result = apply(delete(exported))
 
-    assert documents(search, group) == {}
-    assert result.documents_deleted == 1
+    assert set(search.hope_documents(PROGRAM)) == {"m2"}
+    assert result.hope_documents_deleted == 1
+
+
+def test_hope_people_change_before_the_program_has_a_group(apply, exported, search):
+    """Exported programs usually have no group until Country Workspace's first set."""
+    result = apply(upsert("m1", version=3), delete("m2", version=3))
+
+    assert (result.group_found, result.hope_population_found) == (False, True)
+    assert search.hope_documents(PROGRAM)["m1"].family_name == "Gonzales"
+    assert "m2" not in search.hope_documents(PROGRAM)
+    assert ledger("m1").version == 3
+    assert not BiographicGroup.objects.exists()
+
+
+def test_an_older_change_to_a_hope_person_is_skipped_without_a_group(apply, exported, search):
+    apply(upsert("m1", version=5))
+
+    result = apply(upsert("m1", version=4, full_name="Old", family_name="Old"))
+
+    assert result.stale == 1
+    assert search.hope_documents(PROGRAM)["m1"].family_name == "Gonzales"
+
+
+def test_a_deleted_group_does_not_stop_changes_to_hope_people(apply, approved, exported, search, group):
+    group.soft_delete()
+
+    result = apply(upsert(exported))
+
+    assert (result.group_found, result.hope_documents_updated) == (False, 1)
+    assert approved.records.get(reference_pk="p1").payload == OLD_PAYLOAD
+
+
+def test_the_ledger_outlives_a_deleted_group(apply, approved, group):
+    """Versions belong to the person in the program, not to one registration of it."""
+    apply(upsert("p1", version=5))
+    group.soft_delete()
+    BiographicSetFactory(group=BiographicGroupFactory(business_area="afg", program_code="prog1"))
+
+    result = apply(delete("p1", version=4))
+
+    assert result.stale == 1
+
+
+def test_a_person_in_both_places_is_changed_in_both(apply, approved, search, group):
+    search.export_hope_population(PROGRAM, make_payload("p1", **OLD_PAYLOAD))
+
+    result = apply(upsert("p1"))
+
+    assert documents(search, group)[f"{approved.pk}:p1"].family_name == "Gonzales"
+    assert search.hope_documents(PROGRAM)["p1"].family_name == "Gonzales"
+    assert (result.documents_updated, result.hope_documents_updated) == (1, 1)
+
+
+def test_an_unusable_hope_index_is_skipped_and_the_group_still_changes(apply, approved, exported, search):
+    search.unusable_hope_indexes.add(PROGRAM)
+
+    result = apply(upsert("p1"), upsert(exported))
+
+    assert not result.hope_population_found
+    assert approved.records.get(reference_pk="p1").payload == NEW_PAYLOAD
+    assert search.hope_documents(PROGRAM)["m1"].family_name == "Gonzalez"
 
 
 def test_a_set_in_review_is_left_alone(apply, in_review, search, group):
@@ -182,7 +241,7 @@ def test_a_change_older_than_the_one_applied_is_skipped(apply, approved, search,
     assert result.stale == 1
     assert not approved.records.get(reference_pk="p1").removed
     assert f"{approved.pk}:p1" in documents(search, group)
-    assert BiographicChangeVersion.objects.get(group=group, reference_pk="p1").version == 5
+    assert ledger("p1").version == 5
 
 
 def test_a_change_with_the_same_version_is_applied_again(apply, approved, search, group):
@@ -203,7 +262,7 @@ def test_a_newer_version_is_stored(apply, approved, group):
     apply(upsert("p1", version=5))
     apply(delete("p1", version=7))
 
-    version = BiographicChangeVersion.objects.get(group=group, reference_pk="p1")
+    version = ledger("p1")
     assert (version.version, version.removed) == (7, True)
 
 
@@ -214,7 +273,7 @@ def test_a_change_without_a_version_is_always_applied(apply, approved, group):
 
     assert result.stale == 0
     assert approved.records.get(reference_pk="p1").removed
-    assert BiographicChangeVersion.objects.get(group=group, reference_pk="p1").version == 5
+    assert ledger("p1").version == 5
 
 
 def test_the_newest_change_to_a_person_in_one_message_wins(apply, approved):
@@ -282,8 +341,10 @@ def test_a_program_dedup_does_not_know_changes_nothing(apply, approved, search, 
     result = apply(upsert("p1"), program_code="prog1" if deleted else "other")
 
     assert not result.group_found
+    assert not result.hope_population_found
     assert approved.records.get(reference_pk="p1").payload == OLD_PAYLOAD
-    assert not [call for call in search.calls if call[0] in {"update_approved", "delete_approved"}]
+    assert not [call for call in search.calls if call[0].startswith(("update_", "delete_"))]
+    assert not BiographicChangeVersion.objects.exists()
 
 
 def test_a_missing_index_is_not_created_and_postgres_keeps_the_change(apply, approved, search, group):
@@ -307,14 +368,14 @@ def test_an_unusable_index_is_skipped_and_postgres_keeps_the_change(apply, appro
     assert approved.records.get(reference_pk="p1").removed
 
 
-def test_a_large_message_is_applied_a_chunk_at_a_time(apply, approved, migrated, search, monkeypatch):
+def test_a_large_message_is_applied_a_chunk_at_a_time(apply, approved, exported, search, monkeypatch):
     monkeypatch.setattr(changes, "CHUNK_SIZE", 2)
     search.calls.clear()
 
-    result = apply(upsert("p1"), upsert("p2"), upsert(migrated))
+    result = apply(upsert("p1"), upsert("p2"), upsert(exported))
 
     assert result.records_updated == 2
-    assert result.documents_updated == 3
+    assert (result.documents_updated, result.hope_documents_updated) == (2, 1)
     assert [call for call in search.calls if call[0] == "update_approved"] == [
         ("update_approved", 0),
         ("update_approved", 1),

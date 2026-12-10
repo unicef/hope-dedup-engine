@@ -23,7 +23,7 @@ from hope_dedup_engine.apps.biographic.models import (
     BiographicSet,
 )
 from hope_dedup_engine.apps.biographic.protocols import BiographicSearch
-from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS, BiographicPayload, Hit
+from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS, BiographicPayload, Hit, ProgramKey
 from hope_dedup_engine.apps.biographic.services import status
 
 # Records per Elasticsearch bulk request. HOPE's chunk size.
@@ -118,27 +118,42 @@ def _check_population_index(group: BiographicGroup, search: BiographicSearch) ->
         )
 
 
-def prepare(dataset: BiographicSet, search: BiographicSearch) -> None:
+def hope_population(group: BiographicGroup, search: BiographicSearch) -> int | None:
+    """Return how many people HOPE exported for the program, or None if it exported none.
+
+    Checked before anything else happens, so a HOPE index this version cannot
+    score against fails the run up front (`HopeIndexError`). A program without
+    one is normal: HOPE exports only business areas that moved to Country
+    Workspace. The run log records the answer either way, because "none" is also
+    what a lost index looks like, and only HOPE can restore it.
+    """
+    return search.hope_population(ProgramKey(group.business_area, group.program_code))
+
+
+def prepare(dataset: BiographicSet, search: BiographicSearch) -> int | None:
     """Start clean: drop this set's findings, make sure the index exists and is current.
 
     A retry after a failure must not keep half a result. Reconciling first means
     every decision in the program is in the index before anything is searched,
-    including one whose status task was lost.
+    including one whose status task was lost. Returns `hope_population`.
     """
     group = dataset.group
     _check_population_index(group, search)
+    exported = hope_population(group, search)
     BiographicFinding.objects.filter(dataset=dataset).delete()
     search.ensure_index(group.pk)
     status.reconcile(group, search)
+    return exported
 
 
-def prepare_search(dataset: BiographicSet, search: BiographicSearch) -> None:
+def prepare_search(dataset: BiographicSet, search: BiographicSearch) -> int | None:
     """Start a search of a set that is already indexed: drop its findings, bring statuses up to date.
 
     Unlike `prepare` it never creates the index. The set's own documents were
     indexed by an earlier run, so an index that is gone has lost them: searching
     would find nothing, and a rebuild has to put them back first.
     An unfinished full rebuild also blocks the search before any findings are removed.
+    Returns `hope_population`.
     """
     group = dataset.group
     _check_rebuild_complete(group)
@@ -147,8 +162,10 @@ def prepare_search(dataset: BiographicSet, search: BiographicSearch) -> None:
             f"The index of {group.business_area}/{group.program_code} is missing, so set {dataset.pk} "
             "is no longer indexed. Rebuild the index before searching."
         )
+    exported = hope_population(group, search)
     BiographicFinding.objects.filter(dataset=dataset).delete()
     status.reconcile(group, search)
+    return exported
 
 
 def index(dataset: BiographicSet, search: BiographicSearch, job: BiographicJob) -> int:
@@ -165,10 +182,19 @@ def index(dataset: BiographicSet, search: BiographicSearch, job: BiographicJob) 
 
 
 def deduplicate(
-    dataset: BiographicSet, config: BiographicConfig, search: BiographicSearch, job: BiographicJob
+    dataset: BiographicSet,
+    config: BiographicConfig,
+    search: BiographicSearch,
+    job: BiographicJob,
+    hope_population: int | None = None,
 ) -> DeduplicationStats:
-    """Score every record and store one finding per matched person and scope."""
+    """Score every record and store one finding per matched person and scope.
+
+    `hope_population` is what `prepare` found: when HOPE exported the program's
+    population, it is searched too, and its people are population matches.
+    """
     group = dataset.group
+    hope_program = None if hope_population is None else ProgramKey(group.business_area, group.program_code)
     config_snapshot = config.as_dict()
     findings_created = 0
     records_truncated = 0
@@ -183,6 +209,7 @@ def deduplicate(
             min_score=config.duplicate_score,
             dataset_id=str(dataset.pk),
             size=config.max_hits,
+            hope_program=hope_program,
         )
         findings: list[BiographicFinding] = []
         for record, hits in zip(chunk, hits_per_record, strict=True):

@@ -97,7 +97,7 @@ def handle_event(
                 sentry_sdk.capture_exception(error)
             ch.connection.sleep(delay)
         else:
-            if not result.group_found:
+            if not result.group_found and not result.hope_population_found:
                 logger.warning(
                     "Message %s is for %s/%s, a program biographic dedup does not know: nothing to change.",
                     event.id,
