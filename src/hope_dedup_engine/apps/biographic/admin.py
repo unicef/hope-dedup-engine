@@ -489,15 +489,13 @@ class BiographicRecordAdmin(ReadOnlyAdmin):
 class BiographicChangeVersionAdmin(ReadOnlyAdmin):
     """The newest change HOPE sent per person. A change with an older version than shown here was skipped."""
 
-    list_display = ("reference_pk", "group", "version", "removed", "updated_at")
-    search_fields = ("reference_pk",)
+    list_display = ("reference_pk", "business_area", "program_code", "version", "removed", "updated_at")
+    search_fields = ("reference_pk", "business_area", "program_code")
     list_filter = (
-        ("group", AutoCompleteFilter),
         "removed",
         ("updated_at", DateInDateRangeFilter),
     )
-    list_select_related = ("group",)
-    readonly_fields = ("group", "reference_pk", "version", "removed", "updated_at")
+    readonly_fields = ("business_area", "program_code", "reference_pk", "version", "removed", "updated_at")
 
 
 @register(BiographicFinding)

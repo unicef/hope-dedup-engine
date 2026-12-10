@@ -3,7 +3,9 @@ from dataclasses import dataclass, field
 
 from elasticsearch import NotFoundError
 
-from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS, BiographicPayload, Hit
+from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS, BiographicPayload, Hit, ProgramKey
+from hope_dedup_engine.apps.biographic.search.backend import HopeIndexError
+from hope_dedup_engine.apps.biographic.search.index import HOPE_DATASET_ID
 
 
 def make_payload(reference_pk: str, **fields) -> BiographicPayload:
@@ -33,6 +35,10 @@ class FakeBiographicSearch:
 
     match_score: float = 10.0
     indexes: dict[str, dict[str, FakeDocument]] = field(default_factory=lambda: defaultdict(dict))
+    # HOPE's population per program, as HOPE's export would leave it: approved, keyed by `reference_pk`.
+    hope_indexes: dict[ProgramKey, dict[str, FakeDocument]] = field(default_factory=dict)
+    # Programs whose HOPE index was not built from this version's template.
+    unusable_hope_indexes: set[ProgramKey] = field(default_factory=set)
     calls: list[tuple] = field(default_factory=list)
     fail_on: str | None = None
 
@@ -66,11 +72,20 @@ class FakeBiographicSearch:
     def refresh(self, group_id):
         self.calls.append(("refresh",))
 
-    def search(self, group_id, payload, min_score, dataset_id, size=100):
-        docs = self.indexes[self.index_name(group_id)]
+    def export_hope_population(self, program: ProgramKey, *payloads: BiographicPayload) -> None:
+        """Do what HOPE's export does: put people in the program's HOPE index."""
+        docs = self.hope_indexes.setdefault(ProgramKey(*program), {})
+        for payload in payloads:
+            docs[payload.reference_pk] = FakeDocument(payload, HOPE_DATASET_ID, "approved")
+
+    def search(self, group_id, payload, min_score, dataset_id, size=100, hope_program=None):  # noqa: PLR0913, PLR0917
+        docs = list(self.indexes[self.index_name(group_id)].values())
+        if hope_program is not None:
+            # A real search fails on a missing index it was told to search.
+            docs.extend(self.hope_indexes[ProgramKey(*hope_program)].values())
         hits = []
         dataset_id = str(dataset_id)
-        for doc in docs.values():
+        for doc in docs:
             if doc.payload.reference_pk == payload.reference_pk:
                 continue
             own_pending = doc.dataset_id == dataset_id and doc.status == "pending"
@@ -92,10 +107,10 @@ class FakeBiographicSearch:
             )
         return hits[:size]
 
-    def search_many(self, group_id, payloads, min_score, dataset_id, size=100):
+    def search_many(self, group_id, payloads, min_score, dataset_id, size=100, hope_program=None):  # noqa: PLR0913, PLR0917
         self._check("search_many")
         self.calls.append(("search_many", dataset_id, len(payloads)))
-        return [self.search(group_id, p, min_score, dataset_id, size) for p in payloads]
+        return [self.search(group_id, p, min_score, dataset_id, size, hope_program) for p in payloads]
 
     def set_status(self, group_id, dataset_id, status):
         self._check("set_status")
@@ -145,5 +160,37 @@ class FakeBiographicSearch:
             deleted[name] = len(doomed)
         return deleted
 
+    def hope_population(self, program):
+        self._check("hope_population")
+        program = ProgramKey(*program)
+        if program not in self.hope_indexes:
+            return None
+        if program in self.unusable_hope_indexes:
+            raise HopeIndexError(f"hope_biographic_{program.business_area}.{program.program_code}", "is unusable")
+        return len(self.hope_indexes[program])
+
+    def update_hope_population(self, program, payloads):
+        self._check("update_hope_population")
+        self.calls.append(("update_hope_population", len(payloads)))
+        docs = self.hope_indexes[ProgramKey(*program)]
+        updated = 0
+        for payload in payloads:
+            if payload.reference_pk in docs:
+                docs[payload.reference_pk].payload = payload
+                updated += 1
+        return updated
+
+    def delete_hope_population(self, program, reference_pks):
+        self._check("delete_hope_population")
+        self.calls.append(("delete_hope_population", len(reference_pks)))
+        docs = self.hope_indexes[ProgramKey(*program)]
+        doomed = [pk for pk in reference_pks if pk in docs]
+        for pk in doomed:
+            del docs[pk]
+        return len(doomed)
+
     def documents(self, group_id: int) -> dict[str, FakeDocument]:
         return self.indexes[self.index_name(group_id)]
+
+    def hope_documents(self, program: ProgramKey) -> dict[str, BiographicPayload]:
+        return {pk: doc.payload for pk, doc in self.hope_indexes[ProgramKey(*program)].items()}

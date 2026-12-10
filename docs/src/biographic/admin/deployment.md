@@ -28,6 +28,15 @@ Soft-deleting a group does not remove its index. Registering the same program ag
 !!! warning "Recovering a missing index"
     PostgreSQL keeps the records and decisions used to build the searchable population. If an index is missing and the group has approved sets, processing refuses to create an empty index rather than silently miss those people. Use **Rebuild index** on the group in Django Admin to restore its approved and other indexed sets. The rebuild is additive and does not remove existing documents; rejected, canceled, pending and failed sets are not restored. On a multi-node cluster, use snapshots for faster recovery, or add replicas after creation (`PUT <index>/_settings {"number_of_replicas": 1}`), which does not change scores.
 
+## The HOPE population template
+
+`upgrade`, which every container runs on start, installs the index template that [HOPE's population indexes](../integration/hope-population.md) are created from, `{ELASTICSEARCH_PREFIX}hope_biographic`. It replaces the template each time, so an index HOPE creates after a deploy gets that version's settings; indexes created earlier keep theirs.
+
+- The engine's Elasticsearch user needs the `manage_index_templates` cluster privilege.
+- If the cluster cannot be reached or refuses the template, `upgrade` stops, like a failed migration: HOPE would otherwise create indexes that Elasticsearch fills with its defaults.
+- With `ELASTICSEARCH_HOST` empty the step is skipped with a warning. `--no-hope-template` skips it on purpose.
+- HOPE's export needs its own user, allowed to create, write and delete indexes matching `{ELASTICSEARCH_PREFIX}hope_biographic_*`, and network access to the cluster.
+
 ## The stream-listener
 
 HOPE publishes changes to approved people to RabbitMQ; the `stream-listener` applies them to Postgres and the index. Run it from the engine's image with the `stream-listener` command, which declares the queue and starts listening:

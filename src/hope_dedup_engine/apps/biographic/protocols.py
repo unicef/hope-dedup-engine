@@ -12,7 +12,14 @@ program that was never indexed from one whose index was lost. It raises when the
 index is there but its mapping cannot be used, rather than answering either way.
 `update_approved` and `delete_approved` were added for the changes HOPE sends
 about approved people (`services.changes`); they address a person by
-`reference_pk` across sets, because people migrated from HOPE have no set here.
+`reference_pk` across sets.
+
+HOPE's existing population was added last, all of it optional for an
+implementation that has none: `hope_population` finds a program's HOPE index and
+checks it, `search` and `search_many` take `hope_program` to search it too, and
+`update_hope_population` and `delete_hope_population` apply HOPE's changes there.
+That index is HOPE's: it is addressed by program, not group, and nothing here
+creates, rebuilds or deletes it.
 
 Settled with the interface:
 
@@ -20,7 +27,8 @@ Settled with the interface:
   the processing lock, and maps 1:1 onto an Elasticsearch index
 * ``BiographicRecord`` stores the scoreable fields as a single JSON ``payload``;
   ``PAYLOAD_FIELDS`` is the only place that list exists
-* index name: ``biographic_{group_id}``; a deleted group and its replacement have separate indices
+* index name: ``biographic_{group_id}``; a deleted group and its replacement have separate indices.
+  HOPE's population of a program: ``hope_biographic_{business_area}.{program_code}``
 * Elasticsearch document id: ``{dataset_id}:{reference_pk}``; ``dataset_id`` is the set's
   UUID as a string, mapped as a keyword
 * status values: ``pending`` / ``approved`` / ``rejected``. ``index_records`` writes
@@ -38,7 +46,7 @@ Settled with the interface:
 from collections.abc import Collection
 from typing import Protocol
 
-from hope_dedup_engine.apps.biographic.schemas import BiographicPayload, Hit
+from hope_dedup_engine.apps.biographic.schemas import BiographicPayload, Hit, ProgramKey
 
 
 class BiographicSearch(Protocol):
@@ -58,22 +66,24 @@ class BiographicSearch(Protocol):
 
     def refresh(self, group_id: int) -> None: ...
 
-    def search(
+    def search(  # noqa: PLR0913, PLR0917 - the search, plus the HOPE population
         self,
         group_id: int,
         payload: BiographicPayload,
         min_score: float,
         dataset_id: str,
         size: int = 100,
+        hope_program: ProgramKey | None = None,
     ) -> list[Hit]: ...
 
-    def search_many(
+    def search_many(  # noqa: PLR0913, PLR0917 - the search, plus the HOPE population
         self,
         group_id: int,
         payloads: list[BiographicPayload],
         min_score: float,
         dataset_id: str,
         size: int = 100,
+        hope_program: ProgramKey | None = None,
     ) -> list[list[Hit]]: ...
 
     def set_status(self, group_id: int, dataset_id: str, status: str) -> int: ...
@@ -83,3 +93,9 @@ class BiographicSearch(Protocol):
     def delete_approved(self, group_id: int, reference_pks: list[str], dataset_ids: Collection[str] = ()) -> int: ...
 
     def delete_by_status(self, status: str) -> dict[str, int]: ...
+
+    def hope_population(self, program: ProgramKey) -> int | None: ...
+
+    def update_hope_population(self, program: ProgramKey, payloads: list[BiographicPayload]) -> int: ...
+
+    def delete_hope_population(self, program: ProgramKey, reference_pks: list[str]) -> int: ...

@@ -1,8 +1,16 @@
 """Applying the changes HOPE makes to approved people.
 
-HOPE no longer writes to the biographic index. When it updates the biographic
+HOPE does not write to the biographic indexes. When it updates the biographic
 fields of an approved individual, or deletes one, it publishes the change to
 RabbitMQ and the listener (`biographic.stream`) hands it to `apply`.
+
+A person is in one of two places, or both:
+
+* the program's group: an approved record in Postgres and its document in the
+  group's index, for people deduplicated here;
+* the program's HOPE population index, for people HOPE exported, who have no
+  record here. That index is found by program, so their changes are applied
+  whether or not the program has a group yet.
 
 Postgres is changed first, then Elasticsearch, so a rebuild of the index from
 Postgres never brings back what HOPE changed. Both writes are idempotent: a
@@ -34,8 +42,8 @@ from hope_dedup_engine.apps.biographic.models import (
     BiographicSet,
 )
 from hope_dedup_engine.apps.biographic.protocols import BiographicSearch
-from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS, PAYLOAD_VERSION, BiographicPayload
-from hope_dedup_engine.apps.biographic.search.backend import IndexMappingError
+from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS, PAYLOAD_VERSION, BiographicPayload, ProgramKey
+from hope_dedup_engine.apps.biographic.search.backend import HopeIndexError, IndexMappingError
 from hope_dedup_engine.apps.biographic.serializers import ChangesMessageSerializer, PersonChangeSerializer
 from hope_dedup_engine.apps.biographic.services.status import STATUS_APPROVED
 
@@ -80,6 +88,8 @@ class ApplyResult:
 
     received: int
     group_found: bool = True
+    # The program has a usable HOPE population index, and its people were changed there.
+    hope_population_found: bool = False
     # Older than a change already applied to the same person.
     stale: int = 0
     records_updated: int = 0
@@ -88,6 +98,8 @@ class ApplyResult:
     documents_deleted: int = 0
     # The program has no usable index: Postgres has the changes, a rebuild puts them there.
     index_skipped: bool = False
+    hope_documents_updated: int = 0
+    hope_documents_deleted: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -121,25 +133,28 @@ def parse(data: Any) -> ChangesMessage:
 def apply(
     message: ChangesMessage, search: BiographicSearch, keep_alive: Callable[[], None] | None = None
 ) -> ApplyResult:
-    """Apply a message's changes to Postgres and to the program's index.
+    """Apply a message's changes to Postgres, the program's index and its HOPE population.
 
-    A program that dedup does not know, or that was deleted, has nobody to change.
-    Raises whatever Postgres or Elasticsearch raise; the caller retries the whole
-    message, which is safe because every step is idempotent. `keep_alive` is
-    called after every chunk: the listener answers the broker's heartbeats there,
-    or a large message would outlast them and never be acknowledged.
+    A program with neither a live group nor a HOPE population has nobody to
+    change. Raises whatever Postgres or Elasticsearch raise; the caller retries
+    the whole message, which is safe because every step is idempotent.
+    `keep_alive` is called after every chunk: the listener answers the broker's
+    heartbeats there, or a large message would outlast them and never be
+    acknowledged.
     """
     result = ApplyResult(received=len(message.changes))
     # Lowercased like the API does: group keys are part of an index name.
+    program = ProgramKey(message.business_area.lower(), message.program_code.lower())
     group = BiographicGroup.objects.filter(
-        business_area=message.business_area.lower(), program_code=message.program_code.lower(), deleted=False
+        business_area=program.business_area, program_code=program.program_code, deleted=False
     ).first()
-    if group is None:
-        result.group_found = False
+    result.group_found = group is not None
+    result.hope_population_found = _hope_population_usable(program, search)
+    if group is None and not result.hope_population_found:
         return result
 
     for chunk in batched(_latest_per_person(message.changes), CHUNK_SIZE):
-        _apply_chunk(group, list(chunk), search, result)
+        _apply_chunk(program, group, list(chunk), search, result)
         if keep_alive is not None:
             keep_alive()
     return result
@@ -156,22 +171,29 @@ def _latest_per_person(changes: list[PersonChange]) -> list[PersonChange]:
 
 
 def _apply_chunk(
-    group: BiographicGroup, changes: list[PersonChange], search: BiographicSearch, result: ApplyResult
+    program: ProgramKey,
+    group: BiographicGroup | None,
+    changes: list[PersonChange],
+    search: BiographicSearch,
+    result: ApplyResult,
 ) -> None:
     with transaction.atomic():
-        fresh = _drop_stale(group, changes)
+        fresh = _drop_stale(program, changes)
         result.stale += len(changes) - len(fresh)
         upserts = {change.reference_pk: change for change in fresh if change.op == UPSERT}
         deletes = [change.reference_pk for change in fresh if change.op == DELETE]
-        records = _change_records(group, upserts, set(deletes))
-        _store_versions(group, fresh)
+        records = _change_records(group, upserts, set(deletes)) if group is not None else []
+        _store_versions(program, fresh)
 
     result.records_updated += sum(1 for record in records if not record.removed)
     result.records_removed += sum(1 for record in records if record.removed)
-    _change_index(group, upserts, deletes, records, search, result)
+    if group is not None:
+        _change_index(group, upserts, deletes, records, search, result)
+    if result.hope_population_found:
+        _change_hope_population(program, upserts, deletes, search, result)
 
 
-def _drop_stale(group: BiographicGroup, changes: list[PersonChange]) -> list[PersonChange]:
+def _drop_stale(program: ProgramKey, changes: list[PersonChange]) -> list[PersonChange]:
     """Leave out changes older than one already applied to the same person.
 
     A change with the same version is applied again: it may be the retry of one
@@ -183,7 +205,7 @@ def _drop_stale(group: BiographicGroup, changes: list[PersonChange]) -> list[Per
         return changes
     applied = dict(
         BiographicChangeVersion.objects.select_for_update()
-        .filter(group=group, reference_pk__in=versioned)
+        .filter(business_area=program.business_area, program_code=program.program_code, reference_pk__in=versioned)
         .values_list("reference_pk", "version")
     )
     return [
@@ -195,10 +217,14 @@ def _drop_stale(group: BiographicGroup, changes: list[PersonChange]) -> list[Per
     ]
 
 
-def _store_versions(group: BiographicGroup, changes: list[PersonChange]) -> None:
+def _store_versions(program: ProgramKey, changes: list[PersonChange]) -> None:
     versions = [
         BiographicChangeVersion(
-            group=group, reference_pk=change.reference_pk, version=change.version, removed=change.op == DELETE
+            business_area=program.business_area,
+            program_code=program.program_code,
+            reference_pk=change.reference_pk,
+            version=change.version,
+            removed=change.op == DELETE,
         )
         for change in changes
         if change.version is not None
@@ -207,7 +233,7 @@ def _store_versions(group: BiographicGroup, changes: list[PersonChange]) -> None
         versions,
         batch_size=BULK_CREATE_BATCH_SIZE,
         update_conflicts=True,
-        unique_fields=["group", "reference_pk"],
+        unique_fields=["business_area", "program_code", "reference_pk"],
         update_fields=["version", "removed", "updated_at"],
     )
 
@@ -217,8 +243,8 @@ def _change_records(
 ) -> list[BiographicRecord]:
     """Change the approved records of these people. Returns them, as changed.
 
-    Only approved sets are the population. A person migrated from HOPE has no
-    record, and is changed in the index only. A deleted person's record is kept,
+    Only approved sets are the population. A person HOPE exported has no
+    record, and is changed in the HOPE population index only. A deleted person's record is kept,
     for its findings, and marked removed; an upsert for them later brings them back.
     """
     records = list(
@@ -253,7 +279,7 @@ def _change_index(  # noqa: PLR0913, PLR0917 - one chunk's changes and where the
     search: BiographicSearch,
     result: ApplyResult,
 ) -> None:
-    """Make the index say what Postgres now says about these people.
+    """Make the group's index say what Postgres now says about these people.
 
     A person with an approved record is indexed again from it, which also brings
     back one deleted earlier. Anyone else is updated where the index has them.
@@ -280,6 +306,38 @@ def _change_index(  # noqa: PLR0913, PLR0917 - one chunk's changes and where the
         )
     if from_records:
         search.refresh(group.pk)
+
+
+def _change_hope_population(
+    program: ProgramKey,
+    upserts: dict[str, PersonChange],
+    deletes: list[str],
+    search: BiographicSearch,
+    result: ApplyResult,
+) -> None:
+    """Apply the changes to the people HOPE exported, where they are.
+
+    Only documents already in the index change: a person HOPE did not export is
+    not added, and one deleted here comes back only with HOPE's next export.
+    """
+    result.hope_documents_deleted += search.delete_hope_population(program, deletes)
+    result.hope_documents_updated += search.update_hope_population(
+        program, [change.to_payload() for change in upserts.values()]
+    )
+
+
+def _hope_population_usable(program: ProgramKey, search: BiographicSearch) -> bool:
+    """Whether the program has a HOPE population index that can take the changes.
+
+    One that was not built from this version's template is skipped, not
+    retried: only a new export from HOPE fixes it, and that export brings
+    HOPE's current data anyway. Retrying would hold up every other program.
+    """
+    try:
+        return search.hope_population(program) is not None
+    except HopeIndexError:
+        logger.exception("The HOPE population of %s/%s cannot take HOPE's changes.", *program)
+        return False
 
 
 def _index_usable(group: BiographicGroup, search: BiographicSearch) -> bool:

@@ -61,6 +61,8 @@ class RunLog:
     config: BiographicConfig | None = None
     records_indexed: int = 0
     records_truncated: int = 0
+    # People in the program's HOPE population index; None when there is none.
+    hope_population: int | None = None
     notifications: list[dict[str, str]] = field(default_factory=list)
 
     def append(self, error: Exception | None = None) -> None:
@@ -74,6 +76,7 @@ class RunLog:
             # of its findings, and the log should say how many.
             "findings_created": BiographicFinding.objects.filter(dataset=self.dataset).count(),
             "records_truncated": self.records_truncated,
+            "hope_population": self.hope_population,
             "notifications": self.notifications,
         }
         if error:
@@ -145,9 +148,9 @@ def process_biographic_dataset(self: Any, job_id: int, version: int) -> dict[str
         run.config = resolve_config(dataset, job.config_overrides)
 
         if mode == BiographicJob.Mode.SEARCH:
-            process.prepare_search(dataset, search)
+            run.hope_population = process.prepare_search(dataset, search)
         else:
-            process.prepare(dataset, search)
+            run.hope_population = process.prepare(dataset, search)
             run.records_indexed = process.index(dataset, search, job)
             dataset.set_state(State.INDEXED)
             _notify(run)
@@ -157,7 +160,7 @@ def process_biographic_dataset(self: Any, job_id: int, version: int) -> dict[str
             dataset.set_state(State.DEDUPLICATING)
             _notify(run)
 
-        stats = process.deduplicate(dataset, run.config, search, job)
+        stats = process.deduplicate(dataset, run.config, search, job, run.hope_population)
         run.records_truncated = stats.records_truncated
 
         dataset.set_state(State.DEDUPLICATED)

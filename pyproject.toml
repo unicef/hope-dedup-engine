@@ -54,6 +54,7 @@ dependencies = [
   "hope-api-auth>=0.3",
   "mediapipe",
   "numpy",
+  "phonenumbers",
   "psycopg[binary]",
   "psycopg-pool",
   "python-ofiq",

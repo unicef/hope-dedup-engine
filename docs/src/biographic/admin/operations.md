@@ -61,6 +61,13 @@ While recovery is required, processing, indexing and search jobs fail in the wor
 
 A successful group rebuild clears the recovery flag but does not change set states or rerun failed jobs. [Retry the failed set](#retrying-a-failed-run) afterwards.
 
+### HOPE's population
+
+A program's [HOPE population index](../integration/hope-population.md) belongs to HOPE, and **Rebuild index** never touches it. Each run's log has `hope_population`: the number of people found in it, or `null` when there is none.
+
+- **`null` where people were exported before** means the index is gone. Only HOPE can restore it, by exporting the program again.
+- **A run failed with "HOPE population index … HOPE has to export the population again"**: the index was created without the engine's template, or from an older version of it, so its scores would not be comparable. HOPE deletes it and exports again; then [retry the set](#retrying-a-failed-run). Until then the `stream-listener` leaves that index alone and logs an error for each message about the program.
+
 ### Incompatible index mappings
 
 An incompatible mapping also prevents use of the index; for example, "Index ... maps `dataset_id` as long, not keyword". A `long` mapping cannot hold UUID dataset IDs, and Elasticsearch cannot change a field's type in place. A rebuild cannot fix it, because it never replaces an existing index. Delete the affected group's index in Elasticsearch, then use **Rebuild index** on that group to recreate it and restore the eligible datasets from Postgres.

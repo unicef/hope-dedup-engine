@@ -19,6 +19,8 @@ from hope_dedup_engine.apps.api.models.jobs import GracefulJobCancellationError
 from hope_dedup_engine.apps.biographic.config import resolve_config
 from hope_dedup_engine.apps.biographic.exceptions import IndexMissingError, IndexRebuildRequiredError
 from hope_dedup_engine.apps.biographic.models import FULL_NAME_LENGTH, BiographicFinding, BiographicGroup, BiographicSet
+from hope_dedup_engine.apps.biographic.schemas import ProgramKey
+from hope_dedup_engine.apps.biographic.search.backend import HopeIndexError
 from hope_dedup_engine.apps.biographic.services import lifecycle, process, status
 
 pytestmark = pytest.mark.django_db
@@ -70,10 +72,14 @@ def approved_population(group, search, *names, dataset_id=None):
 
 def run(job, search):
     config = resolve_config(job.dataset, job.config_overrides)
-    process.prepare(job.dataset, search)
+    exported = process.prepare(job.dataset, search)
     indexed = process.index(job.dataset, search, job)
-    stats = process.deduplicate(job.dataset, config, search, job)
+    stats = process.deduplicate(job.dataset, config, search, job, exported)
     return indexed, stats
+
+
+def program_of(dataset) -> ProgramKey:
+    return ProgramKey(dataset.group.business_area, dataset.group.program_code)
 
 
 # --- prepare ------------------------------------------------------------------
@@ -469,15 +475,53 @@ def test_deduplicate_keeps_the_best_hit_per_matched_person_and_scope(job, datase
     assert BiographicFinding.objects.get(dataset=dataset).matched_reference_pk == "pop-0"
 
 
-def test_documents_migrated_from_hope_count_as_population(job, dataset, search):
-    """`dataset_id = 0` is reserved for HOPE's existing population."""
-    approved_population(dataset.group, search, "Ana Silva", dataset_id="0")
+def test_people_hope_exported_are_population_matches(job, dataset, search):
+    search.export_hope_population(program_of(dataset), make_payload("hope-1", full_name="Ana Silva"))
     person(dataset, "a", "Ana Silva")
 
     run(job, search)
 
     finding = BiographicFinding.objects.get(dataset=dataset)
-    assert (finding.scope, finding.matched_reference_pk) == (Scope.POPULATION, "pop-0")
+    assert (finding.scope, finding.matched_reference_pk) == (Scope.POPULATION, "hope-1")
+
+
+def test_prepare_reports_the_hope_population(dataset, search):
+    search.export_hope_population(program_of(dataset), make_payload("hope-1", full_name="Ana Silva"))
+
+    assert process.prepare(dataset, search) == 1
+
+
+def test_a_program_without_a_hope_export_runs_as_before(job, dataset, search):
+    person(dataset, "a", "Ana Silva")
+
+    assert process.prepare(dataset, search) is None
+    _, stats = run(job, search)
+    assert stats.findings_created == 0
+
+
+def test_an_unusable_hope_index_fails_the_run_before_anything_changes(job, dataset, search):
+    BiographicFindingFactory(record=person(dataset, "a", "Ana Silva"))
+    search.export_hope_population(program_of(dataset), make_payload("hope-1", full_name="Ana Silva"))
+    search.unusable_hope_indexes.add(program_of(dataset))
+
+    with pytest.raises(HopeIndexError):
+        process.prepare(dataset, search)
+
+    assert BiographicFinding.objects.filter(dataset=dataset).exists()
+    assert ("ensure_index", dataset.group.pk) not in search.calls
+
+
+def test_the_hope_population_of_a_deleted_program_is_found_by_its_new_group(search, no_tracking):
+    """HOPE's index belongs to the program, so it outlives a deleted group."""
+    old_group = BiographicGroupFactory(business_area="afg", program_code="ab12")
+    search.export_hope_population(ProgramKey("afg", "ab12"), make_payload("hope-1", full_name="Ana Silva"))
+    old_group.soft_delete()
+    job = BiographicJobFactory(dataset__group=BiographicGroupFactory(business_area="afg", program_code="ab12"))
+    person(job.dataset, "new", "Ana Silva")
+
+    run(job, search)
+
+    assert BiographicFinding.objects.get(dataset=job.dataset).matched_reference_pk == "hope-1"
 
 
 def test_recreated_program_cannot_search_the_deleted_groups_population(search, no_tracking):

@@ -24,7 +24,8 @@ from hope_dedup_engine.apps.biographic.const import (
 )
 from hope_dedup_engine.apps.biographic.exceptions import IndexMissingError
 from hope_dedup_engine.apps.biographic.models import BiographicFinding, BiographicJob, BiographicSet
-from hope_dedup_engine.apps.biographic.search.backend import ElasticsearchBiographicSearch
+from hope_dedup_engine.apps.biographic.schemas import ProgramKey
+from hope_dedup_engine.apps.biographic.search.backend import ElasticsearchBiographicSearch, HopeIndexError
 from hope_dedup_engine.apps.biographic.services import lifecycle, process
 
 pytestmark = pytest.mark.django_db
@@ -85,6 +86,7 @@ def test_a_full_run(job, sent_notifications):
     assert entry["state"] == "Deduplicated"
     assert entry["config"]["duplicate_score"] == 6.0
     assert (entry["records_indexed"], entry["findings_created"], entry["records_truncated"]) == (2, 2, 0)
+    assert entry["hope_population"] is None
     assert "error" not in entry
     assert entry["notifications"] == [
         {"state": "Indexing", "result": "sent"},
@@ -92,6 +94,36 @@ def test_a_full_run(job, sent_notifications):
         {"state": "Deduplicating", "result": "sent"},
         {"state": "Deduplicated", "result": "sent"},
     ]
+
+
+@pytest.fixture
+def hope_program(job) -> ProgramKey:
+    """HOPE exported one person for the job's program."""
+    return ProgramKey(job.dataset.group.business_area, job.dataset.group.program_code)
+
+
+def test_the_run_log_records_the_hope_population(job, fake_search, hope_program):
+    fake_search.export_hope_population(hope_program, make_payload("hope-1", full_name="Ana Silva"))
+
+    run(job)
+
+    job.dataset.refresh_from_db()
+    (entry,) = job.dataset.log
+    assert entry["hope_population"] == 1
+    assert entry["findings_created"] == 4
+
+
+def test_an_unusable_hope_index_fails_the_set_with_what_to_do(job, fake_search, hope_program):
+    fake_search.export_hope_population(hope_program)
+    fake_search.unusable_hope_indexes.add(hope_program)
+
+    with pytest.raises(HopeIndexError):
+        run(job)
+
+    job.dataset.refresh_from_db()
+    assert job.dataset.state == State.FAILED
+    assert "export the population again" in job.dataset.error
+    assert not locked(job.dataset)
 
 
 def test_a_run_uses_the_jobs_overrides(job, fake_search):

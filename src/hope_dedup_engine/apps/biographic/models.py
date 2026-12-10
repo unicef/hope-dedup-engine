@@ -306,7 +306,7 @@ class BiographicRecord(models.Model):
     reference_pk = models.CharField(
         max_length=REFERENCE_PK_LENGTH,
         db_index=True,
-        help_text="Country Workspace individual id, or the HOPE UUID for migrated data.",
+        help_text="Country Workspace individual id.",
     )
     full_name = models.CharField(
         max_length=FULL_NAME_LENGTH,
@@ -342,13 +342,12 @@ class BiographicChangeVersion(models.Model):
 
     HOPE publishes from several workers, so its changes can arrive out of order. A
     change carrying an older version than the one stored here is ignored. Kept per
-    program rather than on `BiographicRecord`: a person migrated from HOPE is in the
-    index without a record.
+    program, not per group or record: a person HOPE exported is in the program's
+    HOPE index with neither, often before the program has a group here at all.
     """
 
-    group = models.ForeignKey(
-        BiographicGroup, on_delete=models.CASCADE, related_name="change_versions", help_text="Biographic group."
-    )
+    business_area = models.CharField(max_length=BUSINESS_AREA_LENGTH, help_text="Business area slug, lowercased.")
+    program_code = models.CharField(max_length=PROGRAM_CODE_LENGTH, help_text="Program code, lowercased.")
     reference_pk = models.CharField(max_length=REFERENCE_PK_LENGTH, help_text="Reference pk of the person.")
     version = models.BigIntegerField(help_text="Version of the newest change applied, as HOPE numbered it.")
     removed = models.BooleanField(default=False, help_text="Whether the newest change applied was a deletion.")
@@ -356,7 +355,9 @@ class BiographicChangeVersion(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["group", "reference_pk"], name="unique_biographic_change_version"),
+            models.UniqueConstraint(
+                fields=["business_area", "program_code", "reference_pk"], name="unique_biographic_change_version"
+            ),
         ]
 
     def __str__(self) -> str:

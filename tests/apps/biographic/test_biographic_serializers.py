@@ -1,6 +1,7 @@
 import pytest
 
 from hope_dedup_engine.apps.biographic.config import MAX_DUPLICATE_SCORE, MAX_MAX_HITS
+from hope_dedup_engine.apps.biographic.phones import PHONE_FIELDS
 from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS
 from hope_dedup_engine.apps.biographic.serializers import (
     FULL_NAME_MAX_LENGTH,
@@ -20,7 +21,8 @@ FULL_PAYLOAD = {
     "family_name": "Gonzalez",
     "full_name": "Maria Gonzalez",
     "birth_date": "1990-05-15",
-    "phone_no": "+93 700 000 001",
+    # Already as HOPE stores it: see `test_phones_are_stored_as_hope_stores_them`.
+    "phone_no": "+93700000001",
     "phone_no_alternative": None,
     "sex": "FEMALE",
     "relationship": "HEAD",
@@ -91,6 +93,52 @@ def test_names_are_capped_at_hopes_limits(name, limit):
     """Longer names make the query too big for Elasticsearch, which fails the whole set."""
     assert name in errors({"full_name": "Maria", name: "x" * (limit + 1)})
     assert validated({"full_name": "Maria", name: "x" * limit})[name]
+
+
+# What a client sends, and what HOPE's `PhoneNumberField` would have stored for it.
+PHONES_AS_HOPE_STORES_THEM = [
+    ("+93 70 123 4567", "+93701234567"),
+    ("+93701234567", "+93701234567"),
+    ("+48 500 100 200", "+48500100200"),
+    # Read with HOPE's default region, US.
+    ("202-456-1111", "+12024561111"),
+    # Not valid in the US: kept as typed, as HOPE keeps it.
+    ("0701234567", "0701234567"),
+    ("0093701234567", "0093701234567"),
+    ("not a phone", "not a phone"),
+    ("", ""),
+]
+
+
+@pytest.fixture(params=sorted(PHONE_FIELDS))
+def phone_field(request) -> str:
+    return request.param
+
+
+@pytest.fixture(params=PHONES_AS_HOPE_STORES_THEM, ids=[sent or "empty" for sent, _ in PHONES_AS_HOPE_STORES_THEM])
+def phone(request) -> tuple[str, str]:
+    return request.param
+
+
+def test_phones_are_stored_as_hope_stores_them(phone_field, phone):
+    sent, stored = phone
+
+    assert validated({"full_name": "Maria", phone_field: sent})[phone_field] == stored
+
+
+def test_phones_in_hopes_changes_are_stored_as_hope_stores_them(phone_field, phone):
+    sent, stored = phone
+    serializer = PersonChangeSerializer(
+        data={"op": "upsert", "reference_pk": "p1", "payload": {"full_name": "Maria", phone_field: sent}}
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["payload"][phone_field] == stored
+
+
+@pytest.mark.parametrize("payload", [{}, {"phone_no": None}], ids=["left-out", "null"])
+def test_a_missing_phone_stays_missing(payload):
+    assert validated({"full_name": "Maria", **payload}) == {"full_name": "Maria", **payload}
 
 
 def test_a_version_must_fit_the_database():

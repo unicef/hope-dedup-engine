@@ -6,11 +6,11 @@ Once a set is approved, its people are the program's **population**: every later
 change in HOPE → message to RabbitMQ → stream-listener → Postgres, then Elasticsearch → acknowledged
 ```
 
-Only approved people concern the engine. A person still in a set awaiting a decision is not part of the population, so nothing needs to be sent for them.
+Only the population concerns the engine: approved people, and the people HOPE [exported](hope-population.md) for business areas that moved to Country Workspace. A person still in a set awaiting a decision is not part of the population, so nothing needs to be sent for them.
 
 ## What to send
 
-Send a message when, for an approved individual:
+Send a message when, for an approved or exported individual:
 
 - one of the biographic fields changes: `given_name`, `family_name`, `full_name`, `middle_name`, `birth_date`, `phone_no`, `phone_no_alternative`, `sex`, `relationship`;
 - the individual is deleted.
@@ -65,9 +65,9 @@ The django-streaming event's `payload` is one program's changes:
 | `business_area`, `program_code` | yes | The program, as in the [REST API](index.md#addressing-a-program); case does not matter. |
 | `items` | yes, not empty | The changes. Up to 1,000 per message is recommended; a larger one is applied 1,000 at a time. |
 | `items[].op` | yes | `upsert` for a changed person, `delete` for a deleted one. |
-| `items[].reference_pk` | yes | The `reference_pk` the person was sent to the engine with: the Country Workspace individual id, or the HOPE id for people migrated from HOPE. |
+| `items[].reference_pk` | yes | The `reference_pk` the person was sent or [exported](hope-population.md#reference_pk) with: their `country_workspace_id`. |
 | `items[].version` | recommended | A number that grows with every change to the person, such as HOPE's `Individual.version`. See [Ordering](#ordering). |
-| `items[].payload` | for `upsert` | The person's **complete** biographic fields, as in [a record upload](workflow.md): `full_name` is required, other fields are optional, and keys outside the list are ignored. A field left out is cleared. The same length limits apply. |
+| `items[].payload` | for `upsert` | The person's **complete** biographic fields, as in [a record upload](workflow.md): `full_name` is required, other fields are optional, and keys outside the list are ignored. A field left out is cleared. The same length limits apply, and phones are written the same way. |
 
 Send the whole payload, not the fields that changed: applying a change twice, or after an older one, then gives the right result.
 
@@ -75,8 +75,8 @@ Send the whole payload, not the fields that changed: applying a change twice, or
 
 For each person, in one message:
 
-- **upsert**: the person's approved record is updated in Postgres, then the document is updated in the index. For a person migrated from HOPE, who has no record, only the document is updated. A person with a record who was deleted earlier is restored; a person migrated from HOPE who was deleted is not, since nothing here holds them any more: send them in a set again.
-- **delete**: the person's document is removed from the index, and the record is kept, for its findings, marked **removed**. A rebuild of the index leaves removed people out. A set approved a moment ago, whose documents may not say approved yet, is covered too.
+- **upsert**: the person's approved record is updated in Postgres, then the document is updated in the index. A person HOPE exported is updated in the program's [HOPE index](hope-population.md), whether or not the program has been registered in the engine yet. A person with a record who was deleted earlier is restored; an exported person who was deleted is not, since nothing here holds them any more: HOPE's next export brings them back.
+- **delete**: the person's document is removed from the index, and the record is kept, for its findings, marked **removed**. A rebuild of the index leaves removed people out. A set approved a moment ago, whose documents may not say approved yet, is covered too. An exported person is removed from the HOPE index.
 
 Postgres is changed first, so a rebuild of the index never restores what HOPE changed. Findings that sets already have are not recomputed.
 
@@ -86,15 +86,16 @@ Some cases are acknowledged without changing anything:
 
 | Case | Result |
 |------|--------|
-| A program the engine does not know, or one that was deleted | Nothing to change. Logged as a warning. |
+| A program with neither a live group in the engine nor a HOPE index | Nothing to change. Logged as a warning. |
 | A `reference_pk` that is not in the program's population | Nothing to change for that person. |
 | An item that fails validation | Skipped and logged as an error, with the reason; the rest of the message is applied. |
 | A message that is not JSON, or has no program or items | Dropped and reported to Sentry. |
 | The program has no index, or one whose mapping is outdated | Postgres is changed; the index takes the change at its next rebuild. |
+| The program's HOPE index was not built from this version's template | It is left alone and an error is logged; HOPE has to export again, which brings the change too. |
 
 ## Ordering
 
-The engine applies one message at a time, in the order the queue holds them. HOPE may still publish from several workers, so an older change can arrive after a newer one. With `version`, the engine keeps the highest version applied per person and skips any change with a lower one; an equal version is applied again. Without `version`, the change that arrives last wins.
+The engine applies one message at a time, in the order the queue holds them. HOPE may still publish from several workers, so an older change can arrive after a newer one. With `version`, the engine keeps the highest version applied per person and program and skips any change with a lower one; an equal version is applied again. Without `version`, the change that arrives last wins. The versions are kept per program, not per registration of it, so they survive a program deleted in the engine and registered again.
 
 Within one message, the item with the highest version wins for each person, or the last one when there are no versions.
 
