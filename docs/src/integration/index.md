@@ -32,7 +32,7 @@ If your token is missing or invalid you get **401**; if the user lacks the API p
 |----------|----------|---------|
 | Deduplication sets | `/deduplication_sets/` | Create, list, retrieve, delete sets; trigger `process`, `ready`, `approve`, `reject` |
 | Images | `/deduplication_sets/{id}/images/` | Register image batches; `clear` to start over |
-| Findings | `/deduplication_sets/{id}/findings/` | Read results (paginated, filterable) |
+| Findings | `/deduplication_sets/{id}/biometric_findings/` | Read results (paginated, filterable) |
 | Group config | `/deduplication_set_groups/{reference_pk}/config/` | Read / update per-group thresholds |
 | Group status | `/deduplication_set_groups/{reference_pk}/status/` | Check whether a new set can be created |
 

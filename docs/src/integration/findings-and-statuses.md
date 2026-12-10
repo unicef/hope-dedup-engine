@@ -3,8 +3,10 @@
 Findings are the output of a deduplication run. They are available from
 
 ```
-GET /deduplication_sets/{id}/findings/
+GET /deduplication_sets/{id}/biometric_findings/
 ```
+
+The old path, `/deduplication_sets/{id}/findings/`, serves the same findings until every HOPE deployment has moved to the new one.
 
 once the set is in **`Deduplicated`** state (in any other state the endpoint returns an empty list).
 
@@ -13,7 +15,7 @@ once the set is in **`Deduplicated`** state (in any other state the endpoint ret
 ```json
 {
     "count": 12,
-    "next": "https://.../findings/?page=2",
+    "next": "https://.../biometric_findings/?page=2",
     "previous": null,
     "results": [
         {
@@ -72,6 +74,6 @@ Results are paginated (`page` / `page_size` query parameters; default page size 
 A common pattern is to fetch duplicate pairs and problems separately:
 
 ```console
-$ http GET "$BASE/deduplication_sets/{id}/findings/?status_code=200"   # duplicates
-$ http GET "$BASE/deduplication_sets/{id}/findings/?status_code=412"   # no-face images
+$ http GET "$BASE/deduplication_sets/{id}/biometric_findings/?status_code=200"   # duplicates
+$ http GET "$BASE/deduplication_sets/{id}/biometric_findings/?status_code=412"   # no-face images
 ```
