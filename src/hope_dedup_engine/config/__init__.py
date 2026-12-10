@@ -133,6 +133,39 @@ CONFIG: "dict[str, ConfigItem]" = {
     "DEMO_IMAGES_PATH": (str, "demo_images"),
     "DNN_FILES_PATH": (str, "dnn_files"),
     "DEFAULT_THRESHOLD_SECONDS": (int, 60, 0, False, "Default threshold for long execution time"),
+    "ELASTICSEARCH_HOST": (
+        str,
+        "",
+        "http://localhost:9200",
+        False,
+        "URL of the Elasticsearch cluster used by biographic deduplication. The cluster must have "
+        "the `analysis-phonetic` plugin installed.",
+    ),
+    "ELASTICSEARCH_PREFIX": (
+        str,
+        "",
+        "",
+        False,
+        "Prefix prepended to every biographic index name, so that several environments can share "
+        "one cluster. Index names are `{prefix}biographic_{business_area}_{program_code}`.",
+    ),
+    "ELASTICSEARCH_SYNONYMS_FILE": (
+        str,
+        "",
+        "",
+        False,
+        "Path to the synonyms file driving nickname equivalence (Bill/William) on `given_name`. "
+        "When empty, the copy bundled with the biographic app is used.",
+    ),
+    "STREAMING_BROKER_URL": (
+        str,
+        "console://",
+        "rabbit://guest:guest@localhost:5672/?vhost=/&timeout=10",
+        False,
+        "RabbitMQ URL the biographic listener consumes HOPE's changes from, e.g. "
+        "`rabbit://user:password@rabbitmq:5672/?vhost=/&exchange=django-streaming-broadcast`. "
+        "`amqp://` is accepted and rewritten to `rabbit://`. Only the `stream-listener` process uses it.",
+    ),
     "EMAIL_BACKEND": (str, "django.core.mail.backends.console.EmailBackend"),
     "EMAIL_HOST": (str, "", "", False, setting("email-host")),
     "EMAIL_HOST_USER": (str, "", "", False, setting("email-host-user")),

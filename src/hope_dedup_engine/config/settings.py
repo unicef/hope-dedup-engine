@@ -16,7 +16,7 @@ DATABASES = {
 INSTALLED_APPS = (
     "hope_dedup_engine.web",
     "hope_dedup_engine.apps.core.apps.Config",
-    "unicef_security",
+    # "unicef_security",
     "csp",
     "hope_dedup_engine.apps.security.apps.Config",
     "hope_api_auth",
@@ -43,7 +43,9 @@ INSTALLED_APPS = (
     "django_celery_results",
     "drf_spectacular",
     "drf_spectacular_sidecar",
+    "streaming",
     "hope_dedup_engine.apps.api",
+    "hope_dedup_engine.apps.biographic",
     "hope_dedup_engine.apps.faces",
     "storages",
     "smart_env",
@@ -212,6 +214,7 @@ from .fragments.celery import *  # noqa
 from .fragments.constance import *  # noqa
 from .fragments.csp import *  # noqa
 from .fragments.email import *  # noqa
+from .fragments.es_biographic import *  # noqa
 from .fragments.flags import *  # noqa
 from .fragments.models import *  # noqa
 from .fragments.rest_framework import *  # noqa
@@ -219,3 +222,4 @@ from .fragments.root import *  # noqa
 from .fragments.sentry import *  # noqa
 from .fragments.social_auth import *  # noqa
 from .fragments.spectacular import *  # noqa
+from .fragments.streaming import *  # noqa
