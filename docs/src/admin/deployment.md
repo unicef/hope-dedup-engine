@@ -62,4 +62,4 @@ Client systems authenticate with tokens scoped to an external *System*. To onboa
 
 ## Error monitoring
 
-Set `SENTRY_DSN` (and optionally `SENTRY_ENVIRONMENT`) to enable [Sentry](https://sentry.io/) error reporting. Processing errors, notification delivery failures, and unhandled exceptions are captured there.
+Set `SENTRY_DSN` (and optionally `SENTRY_ENVIRONMENT`) to enable [Sentry](https://sentry.io/) error reporting. Processing errors, notification delivery failures, and unhandled exceptions are captured there. Request bodies, local variables and user data are not sent, because they carry beneficiary data.

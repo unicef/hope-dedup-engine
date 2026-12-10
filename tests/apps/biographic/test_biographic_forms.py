@@ -1,8 +1,10 @@
 import pytest
+from constance.forms import ConstanceForm
 from constance.test import override_config
+from django.core.exceptions import ValidationError
 from testutils.factories.biographic import BiographicGroupFactory
 
-from hope_dedup_engine.apps.biographic.config import BiographicConfig
+from hope_dedup_engine.apps.biographic.config import MAX_DUPLICATE_SCORE, MAX_MAX_HITS, BiographicConfig
 from hope_dedup_engine.apps.biographic.forms import BiographicGroupSettingsForm
 
 pytestmark = pytest.mark.django_db
@@ -42,7 +44,15 @@ def test_save_writes_every_setting_into_the_snapshot():
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("duplicate_score", -1), ("max_hits", 0), ("max_hits", 2.5), ("duplicate_score", ""), ("max_hits", "")],
+    [
+        ("duplicate_score", -1),
+        ("duplicate_score", MAX_DUPLICATE_SCORE + 1),
+        ("max_hits", 0),
+        ("max_hits", MAX_MAX_HITS + 1),
+        ("max_hits", 2.5),
+        ("duplicate_score", ""),
+        ("max_hits", ""),
+    ],
 )
 def test_invalid_values_are_refused(field, value):
     form = BiographicGroupSettingsForm(data={**VALID, field: value}, instance=BiographicGroupFactory())
@@ -60,3 +70,33 @@ def test_the_next_run_uses_the_new_threshold():
     dataset = group.sets.create()
     config = BiographicConfig.for_set(dataset)
     assert (config.duplicate_score, config.max_hits) == (7.5, 50)
+
+
+@pytest.fixture
+def constance_field(request):
+    """One biographic default's field in the Constance admin, where every new program's settings come from."""
+    return ConstanceForm(initial={}).fields[request.param]
+
+
+@pytest.mark.parametrize(
+    ("constance_field", "value"),
+    [
+        ("DEFAULT_BIOGRAPHIC_DUPLICATE_SCORE", -1),
+        ("DEFAULT_BIOGRAPHIC_DUPLICATE_SCORE", MAX_DUPLICATE_SCORE + 1),
+        ("DEFAULT_BIOGRAPHIC_MAX_HITS", 0),
+        ("DEFAULT_BIOGRAPHIC_MAX_HITS", MAX_MAX_HITS + 1),
+    ],
+    indirect=["constance_field"],
+)
+def test_constance_refuses_defaults_a_program_could_not_use(constance_field, value):
+    with pytest.raises(ValidationError):
+        constance_field.clean(value)
+
+
+@pytest.mark.parametrize(
+    ("constance_field", "value"),
+    [("DEFAULT_BIOGRAPHIC_DUPLICATE_SCORE", MAX_DUPLICATE_SCORE), ("DEFAULT_BIOGRAPHIC_MAX_HITS", MAX_MAX_HITS)],
+    indirect=["constance_field"],
+)
+def test_constance_accepts_defaults_at_the_limit(constance_field, value):
+    assert constance_field.clean(value) == value

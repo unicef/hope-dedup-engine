@@ -8,8 +8,8 @@ Like the biometric settings, biographic thresholds live on two levels: **global 
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `DEFAULT_BIOGRAPHIC_DUPLICATE_SCORE` | `6.0` | Pairs scoring at or above this are duplicates; also the Elasticsearch `min_score`. HOPE's default. |
-| `DEFAULT_BIOGRAPHIC_MAX_HITS` | `100` | Maximum matches returned per person. |
+| `DEFAULT_BIOGRAPHIC_DUPLICATE_SCORE` | `6.0` | Pairs scoring at or above this are duplicates; also the Elasticsearch `min_score`. HOPE's default. From 0 to 1,000. |
+| `DEFAULT_BIOGRAPHIC_MAX_HITS` | `100` | Maximum matches returned per person. From 1 to 1,000. |
 
 These are the defaults for **new programs**: a program snapshots them when its first set is created, so changing a default does not affect existing programs. A setting added to the engine later is read from Constance by programs whose snapshot doesn't have it yet.
 

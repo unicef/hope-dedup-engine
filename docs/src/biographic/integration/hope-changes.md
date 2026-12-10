@@ -67,7 +67,7 @@ The django-streaming event's `payload` is one program's changes:
 | `items[].op` | yes | `upsert` for a changed person, `delete` for a deleted one. |
 | `items[].reference_pk` | yes | The `reference_pk` the person was sent to the engine with: the Country Workspace individual id, or the HOPE id for people migrated from HOPE. |
 | `items[].version` | recommended | A number that grows with every change to the person, such as HOPE's `Individual.version`. See [Ordering](#ordering). |
-| `items[].payload` | for `upsert` | The person's **complete** biographic fields, as in [a record upload](workflow.md): `full_name` is required, other fields are optional, and keys outside the list are ignored. A field left out is cleared. `phone_no`, `phone_no_alternative`, `sex` and `relationship` are at most 1,024 characters. |
+| `items[].payload` | for `upsert` | The person's **complete** biographic fields, as in [a record upload](workflow.md): `full_name` is required, other fields are optional, and keys outside the list are ignored. A field left out is cleared. The same length limits apply. |
 
 Send the whole payload, not the fields that changed: applying a change twice, or after an older one, then gives the right result.
 

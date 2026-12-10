@@ -1,10 +1,14 @@
 import pytest
 
+from hope_dedup_engine.apps.biographic.config import MAX_DUPLICATE_SCORE, MAX_MAX_HITS
 from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS
 from hope_dedup_engine.apps.biographic.serializers import (
+    FULL_NAME_MAX_LENGTH,
     KEYWORD_FIELDS,
     KEYWORD_MAX_LENGTH,
     MAX_VERSION,
+    NAME_FIELDS,
+    NAME_MAX_LENGTH,
     BiographicPayloadSerializer,
     PersonChangeSerializer,
     ProcessOverridesSerializer,
@@ -47,7 +51,9 @@ def test_only_full_name_is_required_and_absent_keys_stay_absent():
     assert validated({"full_name": "Maria"}) == {"full_name": "Maria"}
 
 
-@pytest.mark.parametrize("data", [{}, {"full_name": None}, {"full_name": ""}, {"given_name": "Maria"}])
+@pytest.mark.parametrize(
+    "data", [{}, {"full_name": None}, {"full_name": ""}, {"full_name": "  \t"}, {"given_name": "Maria"}]
+)
 def test_full_name_is_required(data):
     assert set(errors(data)) == {"full_name"}
 
@@ -77,6 +83,16 @@ def test_exact_match_fields_are_capped_below_what_the_index_accepts(name):
     assert validated({"full_name": "Maria", name: "x" * KEYWORD_MAX_LENGTH})[name]
 
 
+@pytest.mark.parametrize(
+    ("name", "limit"),
+    [*((name, NAME_MAX_LENGTH) for name in sorted(NAME_FIELDS)), ("full_name", FULL_NAME_MAX_LENGTH)],
+)
+def test_names_are_capped_at_hopes_limits(name, limit):
+    """Longer names make the query too big for Elasticsearch, which fails the whole set."""
+    assert name in errors({"full_name": "Maria", name: "x" * (limit + 1)})
+    assert validated({"full_name": "Maria", name: "x" * limit})[name]
+
+
 def test_a_version_must_fit_the_database():
     change = {"op": "delete", "reference_pk": "p1"}
     assert PersonChangeSerializer(data={**change, "version": MAX_VERSION}).is_valid()
@@ -93,6 +109,11 @@ def test_process_overrides_accept_known_settings():
     assert serializer.validated_data == {"duplicate_score": 11.0, "max_hits": 20}
 
 
+def test_process_overrides_accept_the_maximum():
+    serializer = ProcessOverridesSerializer(data={"duplicate_score": MAX_DUPLICATE_SCORE, "max_hits": MAX_MAX_HITS})
+    assert serializer.is_valid(), serializer.errors
+
+
 def test_process_overrides_may_be_empty():
     serializer = ProcessOverridesSerializer(data={})
     assert serializer.is_valid()
@@ -105,7 +126,17 @@ def test_a_misspelt_setting_is_an_error_not_ignored():
     assert serializer.errors == {"duplicate_scor": ["Unknown setting."]}
 
 
-@pytest.mark.parametrize(("name", "value"), [("duplicate_score", -1), ("max_hits", 0), ("max_hits", 1.5)])
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("duplicate_score", -1),
+        ("duplicate_score", MAX_DUPLICATE_SCORE + 0.1),
+        ("duplicate_score", float("inf")),
+        ("max_hits", 0),
+        ("max_hits", MAX_MAX_HITS + 1),
+        ("max_hits", 1.5),
+    ],
+)
 def test_process_overrides_are_range_and_type_checked(name, value):
     serializer = ProcessOverridesSerializer(data={name: value})
     assert not serializer.is_valid()

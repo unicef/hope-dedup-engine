@@ -24,6 +24,13 @@ MAX_RECORDS_PER_BATCH: Final[int] = 10_000
 # cap keeps it well under that for any UTF-8 text, and far above a real value.
 KEYWORD_FIELDS: Final[frozenset[str]] = frozenset({"phone_no", "phone_no_alternative", "sex", "relationship"})
 KEYWORD_MAX_LENGTH: Final[int] = 1024
+# HOPE's own column limits. Every word of a name becomes fuzzy clauses in the
+# query, so a much longer name makes Elasticsearch refuse it ("too many
+# clauses") and fails the whole set on every retry.
+NAME_MAX_LENGTH: Final[int] = 85
+FULL_NAME_MAX_LENGTH: Final[int] = 255
+NAME_FIELDS: Final[frozenset[str]] = frozenset({"given_name", "middle_name", "family_name"})
+BLANK_FULL_NAME: Final[str] = "This field may not be blank."
 # `BiographicChangeVersion.version` is a BigIntegerField.
 MAX_VERSION: Final[int] = 2**63 - 1
 
@@ -55,15 +62,31 @@ class BiographicPayloadSerializer(serializers.Serializer):
             if name == BIRTH_DATE_FIELD:
                 self.fields[name] = IsoDateField(required=False, allow_null=True)
             elif name == FULL_NAME_FIELD:
-                self.fields[name] = serializers.CharField(trim_whitespace=False)
+                self.fields[name] = serializers.CharField(
+                    trim_whitespace=False, max_length=FULL_NAME_MAX_LENGTH, validators=[_not_blank]
+                )
             else:
                 self.fields[name] = serializers.CharField(
                     required=False,
                     allow_null=True,
                     allow_blank=True,
                     trim_whitespace=False,
-                    max_length=KEYWORD_MAX_LENGTH if name in KEYWORD_FIELDS else None,
+                    max_length=_max_length(name),
                 )
+
+
+def _max_length(name: str) -> int | None:
+    if name in NAME_FIELDS:
+        return NAME_MAX_LENGTH
+    if name in KEYWORD_FIELDS:
+        return KEYWORD_MAX_LENGTH
+    return None
+
+
+def _not_blank(value: str) -> None:
+    # Values are stored untrimmed, so DRF's own blank check lets spaces through.
+    if not value.strip():
+        raise serializers.ValidationError(BLANK_FULL_NAME)
 
 
 class BiographicRecordSerializer(serializers.Serializer):
@@ -218,7 +241,9 @@ class ProcessOverridesSerializer(serializers.Serializer):
         for f in BiographicConfig.setting_fields():
             meta = f.metadata
             field_class = serializers.FloatField if meta["kind"] is float else serializers.IntegerField
-            self.fields[f.name] = field_class(required=False, min_value=meta["min_value"], help_text=meta["help_text"])
+            self.fields[f.name] = field_class(
+                required=False, min_value=meta["min_value"], max_value=meta["max_value"], help_text=meta["help_text"]
+            )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         unknown = sorted(set(self.initial_data) - set(self.fields))

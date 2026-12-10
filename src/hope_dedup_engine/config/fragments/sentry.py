@@ -10,7 +10,11 @@ if SENTRY_DSN:  # pragma: no cover
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         environment=env("SENTRY_ENVIRONMENT"),
-        send_default_pii=True,
+        # Payloads carry beneficiary names, birth dates and phones: keep request bodies, local
+        # variables and user data out of Sentry.
+        send_default_pii=False,
+        include_local_variables=False,
+        max_request_body_size="never",
         enable_tracing=True,
         integrations=[DjangoIntegration(), CeleryIntegration()],
     )

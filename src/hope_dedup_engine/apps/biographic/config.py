@@ -5,13 +5,19 @@ from typing import Any, Self
 
 from constance import config as constance_cfg
 
+from hope_dedup_engine.apps.biographic.limits import (
+    MAX_DUPLICATE_SCORE,
+    MAX_MAX_HITS,
+    MIN_DUPLICATE_SCORE,
+    MIN_MAX_HITS,
+)
 from hope_dedup_engine.apps.biographic.models import BiographicSet
 
 CONSTANCE_PREFIX = "DEFAULT_BIOGRAPHIC_"
 
 
-def _meta(*, kind: type, help_text: str, min_value: float = 0) -> dict[str, Any]:
-    return {"kind": kind, "help_text": help_text, "min_value": min_value}
+def _meta(*, kind: type, help_text: str, min_value: float, max_value: float) -> dict[str, Any]:
+    return {"kind": kind, "help_text": help_text, "min_value": min_value, "max_value": max_value}
 
 
 def _default(name: str) -> Any:
@@ -37,12 +43,19 @@ class BiographicConfig:
         default_factory=_default("duplicate_score"),
         metadata=_meta(
             kind=float,
+            min_value=MIN_DUPLICATE_SCORE,
+            max_value=MAX_DUPLICATE_SCORE,
             help_text="Pairs scoring at or above this are duplicates. Also the Elasticsearch min_score.",
         ),
     )
     max_hits: int = field(
         default_factory=_default("max_hits"),
-        metadata=_meta(kind=int, min_value=1, help_text="Maximum matches Elasticsearch returns per record."),
+        metadata=_meta(
+            kind=int,
+            min_value=MIN_MAX_HITS,
+            max_value=MAX_MAX_HITS,
+            help_text="Maximum matches Elasticsearch returns per record.",
+        ),
     )
 
     def as_dict(self) -> dict[str, Any]:
