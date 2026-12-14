@@ -3,7 +3,7 @@
 Findings are the output of a run. They are available from
 
 ```
-GET /api/biographic/{business_area}/{program_code}/datasets/{id}/findings/
+GET /api/biographic/datasets/{id}/findings/
 ```
 
 once the set is `deduplicated`, and stay available after it is `approved`. In any other state the endpoint returns **409**.

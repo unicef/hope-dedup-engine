@@ -1,6 +1,6 @@
 # End-to-End Workflow
 
-A complete run, from creating the set to approving it. Examples use [httpie](https://httpie.io/); `$P` is `https://<server>/api/biographic/afg/prog-2026`, and the `Authorization` header is omitted for brevity.
+A complete run, from creating the set to approving it. Examples use [httpie](https://httpie.io/); `$P` is the program, `https://<server>/api/biographic/afg/prog-2026`, `$S` is `https://<server>/api/biographic/datasets`, and the `Authorization` header is omitted for brevity.
 
 ```mermaid
 sequenceDiagram
@@ -58,7 +58,7 @@ $ http POST $P/datasets/ \
 ## 2. Upload records
 
 ```console
-$ http POST $P/datasets/$DATASET/records/ <<< '{
+$ http POST $S/$DATASET/records/ <<< '{
     "records": [
         {"reference_pk": "IND-0001", "payload": {
             "given_name": "Amina", "family_name": "Yusuf", "full_name": "Amina Yusuf",
@@ -85,13 +85,13 @@ $ http POST $P/datasets/$DATASET/records/ <<< '{
 ## 3. Start processing
 
 ```console
-$ http POST $P/datasets/$DATASET/process/
+$ http POST $S/$DATASET/process/
 ```
 
 The API returns **200** with the set's current state. The set moves to `indexing` before the job is queued, but the worker may already have advanced it by the time the response is returned. The body may override the program's settings for this run only:
 
 ```console
-$ http POST $P/datasets/$DATASET/process/ duplicate_score:=8.0 max_hits:=50
+$ http POST $S/$DATASET/process/ duplicate_score:=8.0 max_hits:=50
 ```
 
 An unknown key is a **400**, so a misspelt threshold cannot silently run with the default. See [Configuration](configuration.md).
@@ -105,7 +105,7 @@ An unfinished full rebuild, or a missing index when the program has approved set
 Processing is asynchronous. Follow the set's `status` and `error` by [polling or notifications](notifications.md):
 
 ```console
-$ http GET $P/datasets/$DATASET/
+$ http GET $S/$DATASET/
 {
     "dataset_id": "3f1c2a52-8d0e-4f6b-9a47-5b6e1c7d2a90",
     "status": "deduplicated",
@@ -122,7 +122,7 @@ $ http GET $P/datasets/$DATASET/
 ## 4. Read the findings
 
 ```console
-$ http GET "$P/datasets/$DATASET/findings/?page=1&page_size=1000"
+$ http GET "$S/$DATASET/findings/?page=1&page_size=1000"
 ```
 
 Available in `deduplicated` and `approved`; **409** otherwise. See [Findings and statuses](findings-and-statuses.md).
@@ -132,8 +132,8 @@ Available in `deduplicated` and `approved`; **409** otherwise. See [Findings and
 Both are final and only allowed in `deduplicated`:
 
 ```console
-$ http POST $P/datasets/$DATASET/approve/
-$ http POST $P/datasets/$DATASET/reject/
+$ http POST $S/$DATASET/approve/
+$ http POST $S/$DATASET/reject/
 ```
 
 - **Approve** accepts the set. Its people join the program's population, and every later set in the program is scored against them.
@@ -147,7 +147,7 @@ Either one frees the program for the next set. The change reaches Elasticsearch 
 ## Cancelling a set
 
 ```console
-$ http POST $P/datasets/$DATASET/cancel/
+$ http POST $S/$DATASET/cancel/
 ```
 
 Abandons a `pending` or `failed` set; it is final. A set that is processing or awaiting a decision cannot be cancelled: wait for it, then reject it.

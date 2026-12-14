@@ -49,10 +49,12 @@ def group_url(business_area: str = BA, program_code: str = PROGRAM) -> str:
     return f"/api/biographic/{business_area}/{program_code}/"
 
 
+SETS_URL = "/api/biographic/datasets/"
+
+
 def dataset_url(dataset: BiographicSet, action: str = "") -> str:
-    group = dataset.group
     suffix = f"{action}/" if action else ""
-    return f"{datasets_url(group.business_area, group.program_code)}{dataset.pk}/{suffix}"
+    return f"{SETS_URL}{dataset.pk}/{suffix}"
 
 
 def record(reference_pk: str, **payload) -> dict:
@@ -246,10 +248,15 @@ def test_retrieve_counts_records_with_a_duplicate_per_scope(api: APIClient, grou
     assert (body["batch_duplicates"], body["population_duplicates"]) == (2, 1)
 
 
-def test_retrieve_is_scoped_to_the_program(api: APIClient, group):
+def test_retrieve_finds_a_set_of_any_program_by_its_id(api: APIClient, group):
     dataset = BiographicSetFactory()
-    response = api.get(f"{datasets_url()}{dataset.pk}/")
-    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert dataset.group != group
+    assert api.get(dataset_url(dataset)).json()["dataset_id"] == str(dataset.pk)
+
+
+def test_set_calls_are_not_served_under_the_program(api: APIClient, pending):
+    assert api.get(f"{datasets_url()}{pending.pk}/").status_code == status.HTTP_404_NOT_FOUND
+    assert api.post(f"{datasets_url()}{pending.pk}/process/").status_code == status.HTTP_404_NOT_FOUND
 
 
 def test_retrieve_hides_deleted_programs(api: APIClient, pending):
@@ -258,19 +265,20 @@ def test_retrieve_hides_deleted_programs(api: APIClient, pending):
 
 
 @pytest.mark.parametrize("dataset_id", ["abc", "12"])
-def test_ids_that_are_not_uuids_do_not_route(api: APIClient, dataset_id):
-    assert api.get(f"{datasets_url()}{dataset_id}/").status_code == status.HTTP_404_NOT_FOUND
+@pytest.mark.parametrize("action", ["records", "findings"])
+def test_ids_that_are_not_uuids_do_not_route(api: APIClient, dataset_id, action):
+    assert api.get(f"{SETS_URL}{dataset_id}/{action}/").status_code == status.HTTP_404_NOT_FOUND
 
 
 def test_unknown_ids_are_not_found(api: APIClient, group):
-    assert api.get(f"{datasets_url()}{uuid4()}/").status_code == status.HTTP_404_NOT_FOUND
+    assert api.get(f"{SETS_URL}{uuid4()}/").status_code == status.HTTP_404_NOT_FOUND
 
 
 def test_ids_route_in_either_case(api: APIClient, scored):
     upper = str(scored.pk).upper()
 
-    assert api.get(f"{datasets_url()}{upper}/").json()["dataset_id"] == str(scored.pk)
-    assert api.get(f"{datasets_url()}{upper}/findings/").status_code == status.HTTP_200_OK
+    assert api.get(f"{SETS_URL}{upper}/").json()["dataset_id"] == str(scored.pk)
+    assert api.get(f"{SETS_URL}{upper}/findings/").status_code == status.HTTP_200_OK
 
 
 # --- records ----------------------------------------------------------------
@@ -708,9 +716,9 @@ def test_findings_are_paginated(api: APIClient, scored):
     assert body["next"]
 
 
-def test_findings_of_another_program_are_not_found(api: APIClient, scored):
-    other = BiographicSetFactory(state=State.DEDUPLICATED)
-    assert api.get(f"{datasets_url()}{other.pk}/findings/").status_code == status.HTTP_404_NOT_FOUND
+def test_findings_of_a_deleted_program_are_not_found(api: APIClient, scored):
+    BiographicGroup.objects.filter(pk=scored.group_id).update(deleted=True)
+    assert api.get(findings_url(scored)).status_code == status.HTTP_404_NOT_FOUND
 
 
 # --- delete the program -----------------------------------------------------
@@ -778,20 +786,20 @@ def test_delete_only_accepts_delete(api: APIClient, group):
 SOME_SET = "7d5ea5f1-4b6a-4a8c-9c3e-0f5f8f4b2c11"
 
 ENDPOINTS = [
-    ("post", ""),
-    ("get", f"{SOME_SET}/"),
-    ("post", f"{SOME_SET}/records/"),
-    ("post", f"{SOME_SET}/process/"),
-    ("post", f"{SOME_SET}/cancel/"),
-    ("post", f"{SOME_SET}/approve/"),
-    ("post", f"{SOME_SET}/reject/"),
-    ("get", f"{SOME_SET}/findings/"),
+    ("post", datasets_url()),
+    ("get", f"{SETS_URL}{SOME_SET}/"),
+    ("post", f"{SETS_URL}{SOME_SET}/records/"),
+    ("post", f"{SETS_URL}{SOME_SET}/process/"),
+    ("post", f"{SETS_URL}{SOME_SET}/cancel/"),
+    ("post", f"{SETS_URL}{SOME_SET}/approve/"),
+    ("post", f"{SETS_URL}{SOME_SET}/reject/"),
+    ("get", f"{SETS_URL}{SOME_SET}/findings/"),
 ]
 
 
 @pytest.mark.parametrize(("method", "path"), ENDPOINTS)
 def test_every_endpoint_needs_a_token(method, path):
-    response = getattr(APIClient(), method)(f"{datasets_url()}{path}")
+    response = getattr(APIClient(), method)(path)
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
 
@@ -799,12 +807,12 @@ def test_every_endpoint_needs_a_token(method, path):
 def test_an_invalid_token_is_refused(method, path):
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION="Token not-a-real-token")
-    assert getattr(client, method)(f"{datasets_url()}{path}").status_code == status.HTTP_401_UNAUTHORIZED
+    assert getattr(client, method)(path).status_code == status.HTTP_401_UNAUTHORIZED
 
 
 @pytest.mark.parametrize(("method", "path"), ENDPOINTS)
 def test_every_endpoint_needs_the_biographic_grant(api_without_grant: APIClient, method, path):
-    response = getattr(api_without_grant, method)(f"{datasets_url()}{path}")
+    response = getattr(api_without_grant, method)(path)
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert not BiographicGroup.objects.exists()
 

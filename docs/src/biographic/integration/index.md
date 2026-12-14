@@ -32,29 +32,38 @@ Biographic endpoints use `hope_api_auth` API tokens, not the system-scoped token
 !!! warning "A grant covers every program"
     The grant is not scoped to a business area or program: a token with `API_BIOGRAPHIC` can reach every program on the server. Issue tokens to trusted systems only.
 
-## Addressing a program
+## Addressing a program and a set
 
-Every route starts with the business area and program:
+Only the two calls that act on a program name it, by business area and program code:
 
 ```
 /api/biographic/{business_area_slug}/{program_code}/
 ```
 
-Both are lowercased by the server, so `AFG` and `afg` are the same program. The program is registered the first time a set is created for it; there is nothing to set up beforehand. A set id used under the wrong program returns 404.
+Both are lowercased by the server, so `AFG` and `afg` are the same program. The program is registered the first time a set is created for it; there is nothing to set up beforehand.
+
+Every other call is about one set, and names it by its `dataset_id` alone, because a set's id is unique across all programs:
+
+```
+/api/biographic/datasets/{dataset_id}/
+```
+
+A set of a deleted program returns 404.
 
 ## Core resources
 
 | Resource | Endpoint | Purpose |
 |----------|----------|---------|
-| Sets | `.../datasets/` | Create a set (`POST`), read it (`GET .../datasets/{id}/`) |
-| Records | `.../datasets/{id}/records/` | Upload a batch of people |
-| Actions | `.../datasets/{id}/process/`, `cancel/`, `approve/`, `reject/` | Move the set through its lifecycle |
-| Findings | `.../datasets/{id}/findings/` | Read the duplicate findings (paginated, filterable) |
-| Program | `.../` | Soft-delete the program (`DELETE`) |
+| Sets | `POST /api/biographic/{business_area_slug}/{program_code}/datasets/` | Create a set in the program |
+| Set | `GET /api/biographic/datasets/{id}/` | Read a set's state and counts |
+| Records | `POST /api/biographic/datasets/{id}/records/` | Upload a batch of people |
+| Actions | `POST /api/biographic/datasets/{id}/process/`, `cancel/`, `approve/`, `reject/` | Move the set through its lifecycle |
+| Findings | `GET /api/biographic/datasets/{id}/findings/` | Read the duplicate findings (paginated, filterable) |
+| Program | `DELETE /api/biographic/{business_area_slug}/{program_code}/` | Soft-delete the program |
 
 A set is identified by a UUID, the `dataset_id`, which the client may choose when creating it. There is no list or delete endpoint for sets: a client keeps the `dataset_id`, and abandons a set with `cancel`.
 
-The program itself can be soft-deleted with `DELETE .../` (see [Deleting a program](workflow.md#deleting-a-program)).
+The program itself can be soft-deleted (see [Deleting a program](workflow.md#deleting-a-program)).
 
 Two identifiers are yours to choose:
 

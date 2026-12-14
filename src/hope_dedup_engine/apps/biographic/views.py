@@ -80,13 +80,22 @@ class BiographicProgramMixin:
     def program_key(self) -> tuple[str, str]:
         return self.kwargs["business_area_slug"].lower(), self.kwargs["program_code"].lower()
 
-    def program_sets(self) -> QuerySet[BiographicSet]:
-        business_area, program_code = self.program_key()
-        return BiographicSet.objects.filter(
-            group__business_area=business_area,
-            group__program_code=program_code,
-            group__deleted=False,
-        )
+
+def live_sets() -> QuerySet[BiographicSet]:
+    """Every set whose program is not deleted. A set's UUID is unique across programs, so it alone names it."""
+    return BiographicSet.objects.filter(group__deleted=False)
+
+
+def with_counts(sets: QuerySet[BiographicSet]) -> QuerySet[BiographicSet]:
+    return sets.select_related("group").annotate(
+        records_count=Count("records"),
+        batch_duplicates=duplicates_in_scope(BiographicFinding.Scope.BATCH),
+        population_duplicates=duplicates_in_scope(BiographicFinding.Scope.POPULATION),
+    )
+
+
+def respond(dataset: BiographicSet, status_code: int = status.HTTP_200_OK) -> Response:
+    return Response(BiographicSetSerializer(with_counts(live_sets()).get(pk=dataset.pk)).data, status=status_code)
 
 
 @extend_schema(tags=SCHEMA_TAGS)
@@ -117,36 +126,11 @@ class BiographicGroupView(BiographicProgramMixin, TokenRequiredView):
 
 
 @extend_schema(tags=SCHEMA_TAGS)
-class BiographicDatasetViewSet(
-    BiographicProgramMixin,
-    mixins.RetrieveModelMixin,
-    viewsets.GenericViewSet,
-    TokenRequiredView,
-):
+class BiographicDatasetCreateViewSet(BiographicProgramMixin, viewsets.GenericViewSet, TokenRequiredView):
+    """Creating a set is the one dataset call that needs the program: it registers it on first use."""
+
     permission = Grant.API_BIOGRAPHIC
-    serializer_class = BiographicSetSerializer
-    lookup_url_kwarg = "dataset_id"
-    lookup_value_regex = UUID_REGEX
-
-    def get_queryset(self) -> QuerySet[BiographicSet]:
-        return (
-            self.program_sets()
-            .select_related("group")
-            .annotate(
-                records_count=Count("records"),
-                batch_duplicates=duplicates_in_scope(BiographicFinding.Scope.BATCH),
-                population_duplicates=duplicates_in_scope(BiographicFinding.Scope.POPULATION),
-            )
-        )
-
-    def _respond(self, dataset: BiographicSet, status_code: int = status.HTTP_200_OK) -> Response:
-        return Response(self.get_serializer(self.get_queryset().get(pk=dataset.pk)).data, status=status_code)
-
-    def _apply(self, step: Callable[[BiographicSet], None]) -> Response:
-        dataset = self.get_object()
-        with conflicts_as_409():
-            step(dataset)
-        return self._respond(dataset)
+    serializer_class = BiographicSetCreateSerializer
 
     @extend_schema(
         request=BiographicSetCreateSerializer,
@@ -180,7 +164,30 @@ class BiographicDatasetViewSet(
             if "id" not in serializer.validated_data:
                 raise
             raise ValidationError({"dataset_id": [UniqueValidator.message]}) from None
-        return self._respond(dataset, status.HTTP_201_CREATED)
+        return respond(dataset, status.HTTP_201_CREATED)
+
+
+@extend_schema(tags=SCHEMA_TAGS)
+class BiographicDatasetViewSet(
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+    TokenRequiredView,
+):
+    """One set, addressed by its id alone."""
+
+    permission = Grant.API_BIOGRAPHIC
+    serializer_class = BiographicSetSerializer
+    lookup_url_kwarg = "dataset_id"
+    lookup_value_regex = UUID_REGEX
+
+    def get_queryset(self) -> QuerySet[BiographicSet]:
+        return with_counts(live_sets())
+
+    def _apply(self, step: Callable[[BiographicSet], None]) -> Response:
+        dataset = self.get_object()
+        with conflicts_as_409():
+            step(dataset)
+        return respond(dataset)
 
     @extend_schema(description="Current state of the set. Poll this after starting processing.")
     def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:
@@ -253,7 +260,6 @@ class BiographicDatasetViewSet(
 
 @extend_schema(tags=SCHEMA_TAGS)
 class BiographicFindingsViewSet(
-    BiographicProgramMixin,
     mixins.ListModelMixin,
     viewsets.GenericViewSet,
     TokenRequiredView,
@@ -274,7 +280,7 @@ class BiographicFindingsViewSet(
     def get_queryset(self) -> QuerySet[BiographicFinding]:
         if getattr(self, "swagger_fake_view", False):
             return BiographicFinding.objects.none()
-        dataset = get_object_or_404(self.program_sets(), pk=self.kwargs["dataset_id"])
+        dataset = get_object_or_404(live_sets(), pk=self.kwargs["dataset_id"])
         if dataset.state not in BiographicSet.FINDINGS_STATES:
             raise ConflictError(f"Findings are not available for set in '{dataset.get_state_display()}' state.")
         return BiographicFinding.objects.filter(dataset=dataset).select_related("record").order_by("-score", "-id")
