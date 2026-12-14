@@ -5,12 +5,14 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.core.management import BaseCommand, call_command
 from django.core.management.base import CommandError, SystemCheckError
 from django.core.validators import validate_email
 
+from hope_dedup_engine.apps.biographic.search.backend import ElasticsearchBiographicSearch
 from hope_dedup_engine.apps.security.constants import DEFAULT_GROUP_NAME
 from hope_dedup_engine.apps.security.models import User
 from hope_dedup_engine.config import env
@@ -59,6 +61,21 @@ class Command(BaseCommand):
             echo("Run migrations")
             call_command("migrate", **extra)
             call_command("create_extra_permissions")
+
+    def _run_hope_template(self, echo: Echo) -> None:
+        """Install the template HOPE's population indexes are created from (`search.index.hope_template`).
+
+        On every deploy, so an index HOPE creates afterwards gets this version's
+        settings. A failure stops the deploy, like a failed migration: HOPE would
+        otherwise create indexes Elasticsearch fills with defaults.
+        """
+        if not self.hope_template:
+            return
+        if not settings.ELASTICSEARCH_HOST:
+            echo("ELASTICSEARCH_HOST is not set: HOPE population template not installed", style_func=self.style.WARNING)
+            return
+        echo("Install the HOPE population index template")
+        ElasticsearchBiographicSearch().install_hope_template()
 
     def _run_remove_stale_contenttypes(self, echo: Echo, extra: Mapping[str, Any]) -> None:
         echo("Remove stale contenttypes")
@@ -149,6 +166,13 @@ class Command(BaseCommand):
             help="Do not sync pre-trained models",
         )
         parser.add_argument(
+            "--no-hope-template",
+            action="store_false",
+            dest="hope_template",
+            default=True,
+            help="Do not install the HOPE population index template in Elasticsearch",
+        )
+        parser.add_argument(
             "--admin-email",
             action="store",
             dest="admin_email",
@@ -170,6 +194,7 @@ class Command(BaseCommand):
         self.static = options["static"]
         self.migrate = options["migrate"]
         self.sync_models = options["sync_models"]
+        self.hope_template = options["hope_template"]
         self.debug = options["debug"]
 
         self.admin_email = str(options["admin_email"] or env("ADMIN_EMAIL", ""))
@@ -203,6 +228,7 @@ class Command(BaseCommand):
             self._run_collectstatic(echo, extra)
             self._run_migrate(echo, extra)
             self._run_remove_stale_contenttypes(echo, extra)
+            self._run_hope_template(echo)
             self._create_superuser(echo)
             self._create_groups()
 

@@ -12,6 +12,7 @@ The application is distributed as a Docker image on [Docker Hub](https://hub.doc
     - `run` — web server (API + admin panel)
     - `worker` — Celery worker(s); CPU-intensive, scale these for throughput
     - `beat` — Celery scheduler (exactly one)
+- **Elasticsearch 9 with `analysis-phonetic`** — only if biographic deduplication is used. See [Biographic deployment](../biographic/admin/deployment.md).
 
 ## First deployment
 
@@ -61,4 +62,4 @@ Client systems authenticate with tokens scoped to an external *System*. To onboa
 
 ## Error monitoring
 
-Set `SENTRY_DSN` (and optionally `SENTRY_ENVIRONMENT`) to enable [Sentry](https://sentry.io/) error reporting. Processing errors, notification delivery failures, and unhandled exceptions are captured there.
+Set `SENTRY_DSN` (and optionally `SENTRY_ENVIRONMENT`) to enable [Sentry](https://sentry.io/) error reporting. Processing errors, notification delivery failures, and unhandled exceptions are captured there. Request bodies, local variables and user data are not sent, because they carry beneficiary data.
