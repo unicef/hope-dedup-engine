@@ -116,7 +116,7 @@ sequenceDiagram
     API->>DB: register the program's group on first use, create the set (pending)
     API-->>S: 201 {dataset_id, status: pending}
     loop one call per batch (up to 10,000 records)
-        S->>API: POST .../datasets/{dataset_id}/records/ {records: [...]}
+        S->>API: POST /api/biographic/datasets/{dataset_id}/records/ {records: [...]}
         API->>DB: insert, or replace an existing reference_pk
         API-->>S: 201 {received, records_count}
     end
@@ -133,14 +133,14 @@ sequenceDiagram
     participant W as Celery worker
     participant DB as Postgres
     participant ES as Elasticsearch
-    S->>API: POST .../datasets/{dataset_id}/process/
+    S->>API: POST /api/biographic/datasets/{dataset_id}/process/
     API->>W: queue the run
     API-->>S: 200 {status: indexing}
     W->>ES: index the set's people as pending
     W->>ES: search each person against the set and the approved population
     W->>DB: store findings, set status deduplicated
     loop every second until deduplicated (exit 1 on failed)
-        S->>API: GET .../datasets/{dataset_id}/
+        S->>API: GET /api/biographic/datasets/{dataset_id}/
         API-->>S: {status, records_count, batch_duplicates, population_duplicates}
     end
 ```
@@ -153,10 +153,10 @@ sequenceDiagram
     participant API as HDE API
     participant W as Celery worker
     participant ES as Elasticsearch
-    S->>API: GET .../datasets/{dataset_id}/findings/?page_size=10000
+    S->>API: GET /api/biographic/datasets/{dataset_id}/findings/?page_size=10000
     API-->>S: {count, results: [{reference_pk, matched_reference_pk, scope, score, proximity_to_score, ...}]}
     S->>S: check_expected compares them with expected.json
-    S->>API: POST .../datasets/{dataset_id}/approve/
+    S->>API: POST /api/biographic/datasets/{dataset_id}/approve/
     API-->>S: 200 {status: approved}
     API->>W: queue the status update
     W->>ES: mark the set's documents approved
@@ -181,22 +181,22 @@ sequenceDiagram
     S->>API: POST .../datasets/
     API->>DB: create a new group (new PK) and a pending set
     API-->>S: 201 {dataset_id, status: pending}
-    S->>API: POST .../datasets/{dataset_id}/records/ (same 60 people)
-    S->>API: POST .../datasets/{dataset_id}/process/
+    S->>API: POST /api/biographic/datasets/{dataset_id}/records/ (same 60 people)
+    S->>API: POST /api/biographic/datasets/{dataset_id}/process/
     API->>W: queue the run
     API-->>S: 200 {status: indexing}
     W->>ES: create/use the new group's biographic_{group_id} index
     W->>ES: search only this index
-    S->>API: GET .../datasets/{dataset_id}/ (after processing)
+    S->>API: GET /api/biographic/datasets/{dataset_id}/ (after processing)
     API-->>S: 2 batch, 0 population duplicates
-    S->>API: POST .../datasets/{dataset_id}/reject/
+    S->>API: POST /api/biographic/datasets/{dataset_id}/reject/
     API->>W: queue the rejection status update
     S->>API: create and process a set with 400 POP2- records
     W->>ES: reconcile rejected documents, index and search POP2- records
-    S->>API: POST .../datasets/{dataset_id}/approve/
+    S->>API: POST /api/biographic/datasets/{dataset_id}/approve/
     S->>API: create and process another set with the same 60 people
     W->>ES: search the new group's approved POP2- population
-    S->>API: GET .../datasets/{dataset_id}/ (after processing)
+    S->>API: GET /api/biographic/datasets/{dataset_id}/ (after processing)
     API-->>S: 2 batch, 7 population duplicates
 ```
 
