@@ -20,7 +20,7 @@ sequenceDiagram
     W->>W: quality check, encode, deduplicate
     W-->>C: GET notification_url (on each state change)
     C->>A: GET /deduplication_sets/{id}/ (state: Deduplicated)
-    C->>A: GET /deduplication_sets/{id}/findings/?page=1
+    C->>A: GET /deduplication_sets/{id}/biometric_findings/?page=1
     C->>A: POST /deduplication_sets/{id}/approve/ (or reject)
 ```
 
@@ -124,7 +124,7 @@ $ http GET $BASE/deduplication_sets/3fa85f64-.../
 Available once the set is in `Deduplicated` state (the endpoint returns an empty list in other states):
 
 ```console
-$ http GET "$BASE/deduplication_sets/3fa85f64-.../findings/?page=1&page_size=1000"
+$ http GET "$BASE/deduplication_sets/3fa85f64-.../biometric_findings/?page=1&page_size=1000"
 ```
 
 See [Findings and statuses](findings-and-statuses.md) for the response format, pagination, and filtering.

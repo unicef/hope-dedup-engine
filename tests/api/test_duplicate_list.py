@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from urllib.parse import urlencode
 from datetime import timedelta
 
@@ -6,7 +7,7 @@ from rest_framework import status
 from rest_framework.reverse import reverse
 from rest_framework.test import APIClient
 
-from api.api_const import FINDINGS_VIEW
+from api.api_const import FINDINGS_VIEW, LEGACY_FINDINGS_VIEW
 from hope_dedup_engine.apps.api.models import DeduplicationSet
 from hope_dedup_engine.apps.api.models.deduplication import Finding
 
@@ -28,8 +29,14 @@ def deduplicated_set(
     return deduplication_set
 
 
-def findings_url(deduplication_set_pk: str) -> str:
-    return reverse(FINDINGS_VIEW, kwargs={"deduplication_set_pk": deduplication_set_pk})
+@pytest.fixture(params=[FINDINGS_VIEW, LEGACY_FINDINGS_VIEW])
+def findings_url(request: pytest.FixtureRequest) -> Callable[[str], str]:
+    """Both paths serve the findings: HOPE moves to `biometric_findings/`, deployed HOPE calls `findings/`."""
+
+    def url(deduplication_set_pk: str) -> str:
+        return reverse(request.param, kwargs={"deduplication_set_pk": deduplication_set_pk})
+
+    return url
 
 
 @pytest.mark.parametrize(
@@ -40,7 +47,9 @@ def findings_url(deduplication_set_pk: str) -> str:
     ],
     indirect=True,
 )
-def test_can_list_duplicates(api_client: APIClient, deduplicated_set: DeduplicationSet, finding: Finding) -> None:
+def test_can_list_duplicates(
+    api_client: APIClient, findings_url: Callable[[str], str], deduplicated_set: DeduplicationSet, finding: Finding
+) -> None:
     response = api_client.get(findings_url(deduplicated_set.pk))
     assert response.status_code == status.HTTP_200_OK
     data = response.json()
@@ -49,7 +58,7 @@ def test_can_list_duplicates(api_client: APIClient, deduplicated_set: Deduplicat
 
 
 def test_findings_only_visible_when_deduplicated_or_approved(
-    api_client: APIClient, deduplication_set: DeduplicationSet, finding: Finding
+    api_client: APIClient, findings_url: Callable[[str], str], deduplication_set: DeduplicationSet, finding: Finding
 ) -> None:
     response = api_client.get(findings_url(deduplication_set.pk))
     assert response.status_code == status.HTTP_200_OK
@@ -57,25 +66,31 @@ def test_findings_only_visible_when_deduplicated_or_approved(
     assert len(data.get("results")) == 0
 
 
+@pytest.fixture
+def datetime_filter(request: pytest.FixtureRequest, finding: Finding) -> dict[str, str]:
+    """`updated_after` or `updated_before`, some hours from when the finding was last updated."""
+    filter_param, delta_hours = request.param
+    return {filter_param: (finding.updated_at + timedelta(hours=delta_hours)).isoformat()}
+
+
 @pytest.mark.parametrize(
-    ("delta_hours", "filter_param", "expected"),
+    ("datetime_filter", "expected"),
     [
-        (-1, UPDATED_AFTER, 1),
-        (1, UPDATED_AFTER, 0),
-        (1, UPDATED_BEFORE, 1),
-        (-1, UPDATED_BEFORE, 0),
+        ((UPDATED_AFTER, -1), 1),
+        ((UPDATED_AFTER, 1), 0),
+        ((UPDATED_BEFORE, 1), 1),
+        ((UPDATED_BEFORE, -1), 0),
     ],
+    indirect=["datetime_filter"],
 )
 def test_filter_by_datetime(
     api_client: APIClient,
+    findings_url: Callable[[str], str],
     deduplicated_set: DeduplicationSet,
-    finding: Finding,
-    delta_hours: int,
-    filter_param: str,
+    datetime_filter: dict[str, str],
     expected: int,
 ) -> None:
-    dt = (finding.updated_at + timedelta(hours=delta_hours)).isoformat()
-    url = f"{findings_url(deduplicated_set.pk)}?" + urlencode({filter_param: dt})
+    url = f"{findings_url(deduplicated_set.pk)}?" + urlencode(datetime_filter)
     response = api_client.get(url)
     assert response.status_code == status.HTTP_200_OK
     assert len(response.json().get("results")) == expected
@@ -83,6 +98,7 @@ def test_filter_by_datetime(
 
 def test_filter_by_date_range(
     api_client: APIClient,
+    findings_url: Callable[[str], str],
     deduplicated_set: DeduplicationSet,
     finding: Finding,
 ) -> None:
@@ -96,7 +112,9 @@ def test_filter_by_date_range(
     assert len(response.json().get("results")) == 1
 
 
-def test_invalid_datetime_returns_400(api_client: APIClient, deduplicated_set: DeduplicationSet) -> None:
+def test_invalid_datetime_returns_400(
+    api_client: APIClient, findings_url: Callable[[str], str], deduplicated_set: DeduplicationSet
+) -> None:
     query = urlencode({UPDATED_AFTER: "invalid"})
     url = f"{findings_url(deduplicated_set.pk)}?{query}"
     response = api_client.get(url)
@@ -106,6 +124,7 @@ def test_invalid_datetime_returns_400(api_client: APIClient, deduplicated_set: D
 
 def test_findings_from_deleted_group_are_not_visible(
     api_client: APIClient,
+    findings_url: Callable[[str], str],
     deduplicated_set: DeduplicationSet,
     finding: Finding,
 ) -> None:

@@ -37,6 +37,10 @@ case "$1" in
 	    set -- tini -- "$@"
       set -- gosu hope:unicef celery -A hope_dedup_engine.config.celery beat --loglevel=DEBUG --scheduler django_celery_beat.schedulers:DatabaseScheduler
       ;;
+    stream-listener)
+      # Exactly one replica: changes to the same person must be applied in order.
+      set -- gosu hope:unicef sh -c "stream configure --queues && exec django-admin listen_biographic_changes"
+      ;;
     syncmodels)
       gosu hope:unicef django-admin syncmodels || exit 1
       exit 0
