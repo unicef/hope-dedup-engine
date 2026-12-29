@@ -12,7 +12,7 @@ def sync_dnn_files_job(db) -> SyncDnnFilesJob:
     return SyncDnnFilesJob.objects.create()
 
 
-@patch("hope_dedup_engine.apps.faces.celery_tasks.FileSyncManager")
+@patch("hope_dedup_engine.apps.faces.celery_tasks.FileSyncManager", autospec=True)
 def test_sync_dnn_files_success(mock_fsm, settings, sync_dnn_files_job):
     """Test sync_dnn_files successfully syncs all required files."""
     settings.DNN_FILES = {"model": {"filename": "f1.dat", "sources": {"azure": "b1"}}}
@@ -20,6 +20,7 @@ def test_sync_dnn_files_success(mock_fsm, settings, sync_dnn_files_job):
     sync_dnn_files_job.save()
     mock_fsm.return_value.downloader.sync.return_value = True
     assert sync_dnn_files(sync_dnn_files_job.pk, sync_dnn_files_job.version) is True
+    mock_fsm.assert_called_once_with(source="azure")
     mock_fsm.return_value.downloader.sync.assert_called_once_with("f1.dat", "b1", force=True)
 
 
