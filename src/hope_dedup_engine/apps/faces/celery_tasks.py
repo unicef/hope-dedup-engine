@@ -26,7 +26,7 @@ def sync_dnn_files(self: Task, job_id: int, version: int) -> bool:
     """
     sync_dnn_files_job: SyncDnnFilesJob = SyncDnnFilesJob.objects.get(pk=job_id, version=version)
     try:
-        downloader = FileSyncManager("azure").downloader
+        downloader = FileSyncManager(source="azure").downloader
         return all(
             (
                 downloader.sync(
