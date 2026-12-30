@@ -134,6 +134,21 @@ def test_an_index_from_an_older_template_is_refused(search, hope_index, program,
         search.hope_population(program)
 
 
+@pytest.fixture
+def mistyped_index(es_client, template, program):
+    """Carries the template's `_meta`, but its creator mapped `status` itself, which wins over the template."""
+    name = index.hope_index_name(*program)
+    es_client.indices.create(index=name, mappings={"properties": {"status": {"type": "text"}}})
+    yield name
+    es_client.indices.delete(index=name, ignore_unavailable=True)
+
+
+@pytest.mark.usefixtures("mistyped_index")
+def test_an_index_with_a_mistyped_key_field_is_refused(search, program):
+    with pytest.raises(HopeIndexError, match="maps `status` as text, not keyword"):
+        search.hope_population(program)
+
+
 def test_the_population_is_found_through_an_alias(search, es_client, template, program):
     """HOPE may export into a new index and move an alias to it, so a re-export has no gap."""
     alias = index.hope_index_name(*program)

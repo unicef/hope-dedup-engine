@@ -31,6 +31,11 @@ KEYWORD_MAX_LENGTH: Final[int] = 1024
 NAME_MAX_LENGTH: Final[int] = 85
 FULL_NAME_MAX_LENGTH: Final[int] = 255
 NAME_FIELDS: Final[frozenset[str]] = frozenset({"given_name", "middle_name", "family_name"})
+# Looked up by key, so a field added to `PAYLOAD_FIELDS` without a limit fails instead of being accepted uncapped.
+MAX_LENGTHS: Final[dict[str, int]] = {
+    **dict.fromkeys(NAME_FIELDS, NAME_MAX_LENGTH),
+    **dict.fromkeys(KEYWORD_FIELDS, KEYWORD_MAX_LENGTH),
+}
 BLANK_FULL_NAME: Final[str] = "This field may not be blank."
 # `BiographicChangeVersion.version` is a BigIntegerField.
 MAX_VERSION: Final[int] = 2**63 - 1
@@ -81,16 +86,8 @@ class BiographicPayloadSerializer(serializers.Serializer):
                     allow_null=True,
                     allow_blank=True,
                     trim_whitespace=False,
-                    max_length=_max_length(name),
+                    max_length=MAX_LENGTHS[name],
                 )
-
-
-def _max_length(name: str) -> int | None:
-    if name in NAME_FIELDS:
-        return NAME_MAX_LENGTH
-    if name in KEYWORD_FIELDS:
-        return KEYWORD_MAX_LENGTH
-    return None
 
 
 def _not_blank(value: str) -> None:

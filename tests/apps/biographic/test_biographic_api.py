@@ -179,6 +179,14 @@ def test_a_dataset_id_taken_after_validation_is_still_a_400(api: APIClient, pend
     assert BiographicSet.objects.count() == 1
 
 
+def test_an_integrity_error_not_about_the_dataset_id_is_not_blamed_on_it(api: APIClient, group, mocker):
+    """The client sent no id, so a 400 about `dataset_id` would hide a fault of ours."""
+    mocker.patch.object(BiographicSet.objects, "create", side_effect=IntegrityError("another constraint"))
+
+    with pytest.raises(IntegrityError, match="another constraint"):
+        api.post(datasets_url(), {}, format="json")
+
+
 def test_create_locks_the_program_so_a_delete_waits(api: APIClient, group):
     with CaptureQueriesContext(connection) as queries:
         assert api.post(datasets_url(), {}, format="json").status_code == status.HTTP_201_CREATED
