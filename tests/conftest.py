@@ -61,6 +61,9 @@ def pytest_configure(config):
     settings.SECURE_SSL_REDIRECT = False
     # PBKDF2 is deliberately slow; every UserFactory and test login would pay for it.
     settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+    # The default host, `redis`, only resolves inside Docker. Reuse the Redis the tests already need.
+    if "SESSION_CACHE_LOCATION" not in os.environ:
+        settings.CACHES["sessions"]["LOCATION"] = settings.CACHE_URL
     os.makedirs(settings.MEDIA_ROOT, exist_ok=True)
     os.makedirs(settings.STATIC_ROOT, exist_ok=True)
 

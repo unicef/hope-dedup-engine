@@ -48,6 +48,13 @@ CONFIG: "dict[str, ConfigItem]" = {
         True,
         "Password for initial user created at first deploy",
     ),
+    "ADMIN_PANEL_URL": (
+        str,
+        "admin",
+        "admin",
+        False,
+        "Path the admin panel is served under, without slashes. Set it to something hard to guess in production.",
+    ),
     "ALLOWED_HOSTS": (
         list,
         [],
@@ -58,9 +65,12 @@ CONFIG: "dict[str, ConfigItem]" = {
     "AUTHENTICATION_BACKENDS": (
         list,
         [],
-        [],
+        # A string: `env --develop` would print a list with brackets, which cannot be read back.
+        "django.contrib.auth.backends.ModelBackend",
         False,
-        setting("authentication-backends"),
+        "Authentication backends added to Azure AD, comma-separated. Empty means Azure AD is the only way to log in. "
+        "`unicef_security.backends.SuperuserModelBackend` adds password login for superusers, "
+        "`django.contrib.auth.backends.ModelBackend` for everyone. " + setting("authentication-backends"),
     ),
     "AZURE_CLIENT_SECRET": (str, ""),
     "AZURE_TENANT_ID": (str, ""),
@@ -181,7 +191,6 @@ CONFIG: "dict[str, ConfigItem]" = {
     ),
     "HOPE_API_TOKEN": (str, "", "", False, "Hope API token"),
     "LOG_LEVEL": (str, "CRITICAL", "DEBUG", False, setting("logging-level")),
-    "LOGIN_ENABLED": (bool, False, True, False, "show/hide the login form in the admin"),
     "MEDIA_ROOT": (
         str,
         "/var/media/",
@@ -238,6 +247,13 @@ CONFIG: "dict[str, ConfigItem]" = {
     "SENTRY_DSN": (str, "", "", False, "Sentry DSN"),
     "SENTRY_ENVIRONMENT": (str, "production", "develop", False, "Sentry Environment"),
     "SENTRY_URL": (str, "", "", False, "Sentry server url"),
+    "SESSION_CACHE_LOCATION": (
+        str,
+        "redis://redis:6379/2",
+        "redis://localhost:6379/2",
+        False,
+        "Redis URL sessions are cached in. Keep it apart from CACHE_URL, so clearing one leaves the other.",
+    ),
     "SESSION_COOKIE_DOMAIN": (
         str,
         SmartEnv.NOTSET,

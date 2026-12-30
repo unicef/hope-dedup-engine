@@ -63,9 +63,12 @@ MIDDLEWARE = (
     # "unicef_security.middleware.UNICEFSocialAuthExceptionMiddleware",
 )
 
+# Password login is off unless AUTHENTICATION_BACKENDS adds a backend for it.
 AUTHENTICATION_BACKENDS = (
     "social_core.backends.azuread_tenant.AzureADTenantOAuth2",
-    "django.contrib.auth.backends.ModelBackend",
+    # Logs nobody in. The Azure backend knows nothing about permissions, so without
+    # this one every user who is not a superuser would have none.
+    "hope_dedup_engine.apps.security.backends.PermissionsBackend",
     *env("AUTHENTICATION_BACKENDS"),
 )
 
@@ -131,10 +134,17 @@ CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": CACHE_URL,
-    }
+    },
+    "sessions": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": env("SESSION_CACHE_LOCATION"),
+    },
 }
 X_FRAME_OPTIONS = "SAMEORIGIN"
 
+# Postgres keeps the sessions and Redis speeds up reading them, so flushing Redis logs nobody out.
+SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
+SESSION_CACHE_ALIAS = "sessions"
 SESSION_COOKIE_AGE = env("SESSION_COOKIE_AGE")
 SESSION_EXPIRE_AT_BROWSER_CLOSE = env("SESSION_EXPIRE_AT_BROWSER_CLOSE")
 SECURE_PROXY_SSL_HEADER = env("SECURE_PROXY_SSL_HEADER")
@@ -149,6 +159,7 @@ SESSION_COOKIE_SECURE = env("SESSION_COOKIE_SECURE")
 # https://owasp.org/www-project-secure-headers/#x-xss-protection
 
 ROOT_URLCONF = "hope_dedup_engine.config.urls"
+ADMIN_PANEL_URL = env("ADMIN_PANEL_URL").strip("/")
 WSGI_APPLICATION = "hope_dedup_engine.config.wsgi.application"
 
 TEMPLATES = [
@@ -205,7 +216,6 @@ LOGGING = {
 
 AUTH_USER_MODEL = "security.User"
 SUPERUSERS = env("SUPERUSERS")
-LOGIN_ENABLED = env("LOGIN_ENABLED")
 
 from .fragments.auth import *  # noqa
 from .fragments.celery import *  # noqa

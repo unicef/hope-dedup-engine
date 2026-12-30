@@ -9,6 +9,28 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 
+class PermissionsBackend(ModelBackend):
+    """Answer permission checks from users' groups and permissions, without letting anyone log in by password."""
+
+    def authenticate(
+        self,
+        request: "HttpRequest | None",
+        username: str | None = None,
+        password: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        return None
+
+    async def aauthenticate(
+        self,
+        request: "HttpRequest | None",
+        username: str | None = None,
+        password: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        return None
+
+
 class AnyUserAuthBackend(ModelBackend):
     def authenticate(
         self,

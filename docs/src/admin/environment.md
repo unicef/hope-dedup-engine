@@ -51,6 +51,8 @@ Storage backends use the smart-env URL syntax: `<backend.class>?option=value&...
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `ADMIN_PANEL_URL` | `admin` | Path the admin panel is served under, without slashes. Set it to something hard to guess in production. |
+| `SESSION_CACHE_LOCATION` | `redis://redis:6379/2` | Redis URL sessions are cached in (Postgres keeps them). Set it when Redis is not at `redis:6379`: admin login fails if it cannot be reached. |
 | `SENTRY_DSN` | *(empty — disabled)* | Sentry error reporting DSN. |
 | `SENTRY_ENVIRONMENT` | `production` | Environment tag for Sentry events. |
 | `OFIQ_DATA_DIR` | `/root/.ofiq/data` | OFIQ model data directory. |
@@ -67,7 +69,10 @@ Storage backends use the smart-env URL syntax: `<backend.class>?option=value&...
 | `AZURE_TENANT_ID` | Azure AD tenant for social login. |
 | `AZURE_CLIENT_ID` | OAuth application (client) ID. |
 | `AZURE_CLIENT_SECRET` | OAuth client secret. |
-| `LOGIN_ENABLED` | Show the username/password login form in the admin (default `False`; enable for local development). |
+| `AUTHENTICATION_BACKENDS` | Comma-separated backends added to Azure AD (default: none, so there is no password login). Use `unicef_security.backends.SuperuserModelBackend` for password login by superusers only, or `django.contrib.auth.backends.ModelBackend` for everyone (local development). The login form appears when either is set. |
+
+!!! warning "Without Azure AD, set `AUTHENTICATION_BACKENDS`"
+    `ADMIN_EMAIL` / `ADMIN_PASSWORD` only work when a password backend is enabled. `LOGIN_ENABLED` no longer exists.
 
 ## Email
 
