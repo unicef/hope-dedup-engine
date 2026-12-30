@@ -46,7 +46,7 @@ $ docker run -d -t <env...> unicef/hope-dedup-engine:<tag> worker
 $ docker run -d -t <env...> unicef/hope-dedup-engine:<tag> beat
 ```
 
-The web container serves the admin panel at `/admin/` (log in with `ADMIN_EMAIL` / `ADMIN_PASSWORD`) and the API documentation at `/api/rest/swagger/`. A health check endpoint is available at `/healthcheck`.
+The web container serves the admin panel at `/admin/` (or the path in [`ADMIN_PANEL_URL`](environment.md#optional-but-recommended); log in with Azure AD, or with `ADMIN_EMAIL` / `ADMIN_PASSWORD` if [`AUTHENTICATION_BACKENDS`](environment.md#azure-ad-login-admin-panel-sso) enables password login) and the API documentation at `/api/rest/swagger/`. A health check endpoint is available at `/healthcheck`.
 
 ## Creating API credentials
 

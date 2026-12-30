@@ -36,10 +36,13 @@ PYTHONPATH=/app/src
 # ── Database / cache / broker ────────────────────────────────
 DATABASE_URL=postgres://hde:password@db:5432/hope_dedupe_engine
 CACHE_URL=redis://redis:6379/1
+SESSION_CACHE_LOCATION=redis://redis:6379/2
 CELERY_BROKER_URL=redis://redis:6379/9
 CELERY_TASK_ALWAYS_EAGER=False
 
 # ── Security (local dev — all disabled) ──────────────────────
+# Password login; without it Azure AD is the only way in
+AUTHENTICATION_BACKENDS=django.contrib.auth.backends.ModelBackend
 CSRF_COOKIE_SECURE=False
 SECURE_SSL_REDIRECT=False
 SESSION_COOKIE_DOMAIN=
@@ -95,7 +98,7 @@ $ direnv allow .                        # load it
 $ createdb hope_dedup_engine            # PostgreSQL database on localhost
 ```
 
-You still need PostgreSQL and Redis running locally (adjust `DATABASE_URL` / `CACHE_URL` / `CELERY_BROKER_URL` in `.envrc` if they are not on default ports). Then:
+You still need PostgreSQL and Redis running locally (adjust `DATABASE_URL` / `CACHE_URL` / `SESSION_CACHE_LOCATION` / `CELERY_BROKER_URL` in `.envrc` if they are not on default ports). Then:
 
 ```console
 $ ./manage.py upgrade      # migrations, static files, superuser

@@ -65,7 +65,7 @@ dependencies = [
   "social-auth-core",
   "tf-keras",
   "ultralytics",
-  "unicef-security",
+  "unicef-security>=1.13",
   "uwsgi",
   "werkzeug",
 ]

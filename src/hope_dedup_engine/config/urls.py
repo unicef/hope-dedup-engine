@@ -4,11 +4,12 @@ from django.contrib import admin
 from django.urls import include, path
 
 urlpatterns = [
-    path(r"admin/", admin.site.urls),
+    # Before the admin, whose catch-all view would answer for it.
+    path(f"{settings.ADMIN_PANEL_URL}/adminactions/", include("adminactions.urls")),
+    path(f"{settings.ADMIN_PANEL_URL}/", admin.site.urls),
     path(r"security/", include("unicef_security.urls", namespace="security")),
     path(r"social/", include("social_django.urls", namespace="social")),
     path(r"accounts/", include("django.contrib.auth.urls")),
-    path(r"adminactions/", include("adminactions.urls")),
     path(r"sentry_debug/", lambda _: 1 / 0),
     path(r"", include("hope_dedup_engine.web.urls")),
     path("", include("hope_dedup_engine.apps.api.urls")),
