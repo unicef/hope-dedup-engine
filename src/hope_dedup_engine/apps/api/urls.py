@@ -22,6 +22,8 @@ images_router = routers.SimpleRouter()
 images_router.register("images", BulkEncodingViewSet, basename="images")
 
 findings_router = routers.SimpleRouter()
+findings_router.register("biometric_findings", FindingsViewSet, basename="biometric_findings")
+# The old path, until every HOPE deployment calls `biometric_findings/`.
 findings_router.register("findings", FindingsViewSet, basename="findings")
 
 urlpatterns = [
