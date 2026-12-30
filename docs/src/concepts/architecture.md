@@ -32,7 +32,7 @@ flowchart LR
 ## Components
 
 - **REST API** — the only interface for client systems. Endpoints cover deduplication sets, image registration, processing, findings, group configuration, and group status. Interactive documentation is served by the application itself at `/api/rest/swagger/` and `/api/rest/redoc/`.
-- **Admin panel** (`/admin/`) — used by administrators to manage external systems, API tokens, global default settings ([Constance](https://django-constance.readthedocs.io/)), per-group settings, and to inspect or re-queue processing jobs.
+- **Admin panel** (`/admin/` by default) — used by administrators to manage external systems, API tokens, global default settings ([Constance](https://django-constance.readthedocs.io/)), per-group settings, and to inspect or re-queue processing jobs.
 - **PostgreSQL** — stores all metadata: groups, deduplication sets, encodings (including face embeddings as float arrays), findings, and job records.
 - **Redis** — Django cache and Celery broker.
 - **Celery worker(s)** — run the face pipeline: image quality assessment (OFIQ), face detection and encoding (DeepFace), and duplicate search over the embeddings. This is CPU-heavy; concurrency and thread pools are tuned via environment variables (`OMP_NUM_THREADS`, `TF_NUM_INTRA_OP_THREADS`, `TF_NUM_INTER_OP_THREADS`).
