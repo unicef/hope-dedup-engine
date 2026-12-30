@@ -1,10 +1,33 @@
 import pytest
+from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 
-from hope_dedup_engine.apps.security.backends import AnyUserAuthBackend
+from hope_dedup_engine.apps.security.backends import AnyUserAuthBackend, PermissionsBackend
+from testutils.factories.user import SuperUserFactory
 
 User = get_user_model()
+
+PASSWORD = "a-password"  # noqa: S105
+
+
+@pytest.fixture
+def superuser():
+    user = SuperUserFactory()
+    user.set_password(PASSWORD)
+    user.save()
+    return user
+
+
+# ModelBackend checks the password separately in each method, so overriding only one would leave the other open.
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "authenticate",
+    [PermissionsBackend().authenticate, async_to_sync(PermissionsBackend().aauthenticate)],
+    ids=["sync", "async"],
+)
+def test_permissions_backend_rejects_a_correct_password(authenticate, superuser):
+    assert authenticate(None, username=superuser.username, password=PASSWORD) is None
 
 
 @pytest.mark.django_db
