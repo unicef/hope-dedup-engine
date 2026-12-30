@@ -68,7 +68,7 @@ AUTHENTICATION_BACKENDS = (
     "social_core.backends.azuread_tenant.AzureADTenantOAuth2",
     # Logs nobody in. The Azure backend knows nothing about permissions, so without
     # this one every user who is not a superuser would have none.
-    "hope_dedup_engine.apps.security.backends.PermissionsBackend",
+    "unicef_security.backends.PermissionsBackend",
     *env("AUTHENTICATION_BACKENDS"),
 )
 
