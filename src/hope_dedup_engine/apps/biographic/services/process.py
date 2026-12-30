@@ -5,7 +5,7 @@ changes, notifications and the log in between. Each step takes the search
 backend as an argument, so the tests drive them with an in-memory fake.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Final
 
@@ -44,7 +44,7 @@ def to_payload(record: BiographicRecord) -> BiographicPayload:
 
 
 def _chunks(dataset: BiographicSet, size: int) -> Iterator[list[BiographicRecord]]:
-    """Yield the set's records in pk order, `size` at a time.
+    """Yield the set's records in pk order, `size` at a time, without the people HOPE deleted.
 
     Keyset pagination rather than `.iterator()`: a server-side cursor would stay
     open across every Elasticsearch call of the run, and an exception mid-run
@@ -52,20 +52,28 @@ def _chunks(dataset: BiographicSet, size: int) -> Iterator[list[BiographicRecord
     """
     last_pk = 0
     while True:
-        chunk = list(dataset.records.filter(pk__gt=last_pk).order_by("pk").only("reference_pk", "payload")[:size])
+        chunk = list(
+            dataset.records.filter(pk__gt=last_pk, removed=False).order_by("pk").only("reference_pk", "payload")[:size]
+        )
         if not chunk:
             return
         yield chunk
         last_pk = chunk[-1].pk
 
 
-def _restore(group: BiographicGroup, dataset: BiographicSet, document_status: str, search: BiographicSearch) -> int:
-    """Index a set's records again, a chunk at a time. Returns the number written.
+def _write_documents(
+    group: BiographicGroup,
+    dataset: BiographicSet,
+    document_status: str,
+    search: BiographicSearch,
+    before_chunk: Callable[[], None] | None = None,
+) -> int:
+    """Index a set's records, a chunk at a time. Returns the number written.
 
-    People HOPE deleted after approval are left out. Each chunk is read under a
-    row lock held until its documents are written, the lock `changes.apply` takes
-    to change a record: a change HOPE sends meanwhile is either read here, or
-    written to the index after this chunk, never overwritten by its old payload.
+    People HOPE deleted are left out. Each chunk is read under a row lock held
+    until its documents are written, the lock `changes.apply` takes to change a
+    record: a change HOPE sends meanwhile is either read here, or written to the
+    index after this chunk, never overwritten by its old payload.
     """
     written = 0
     last_pk = 0
@@ -79,6 +87,8 @@ def _restore(group: BiographicGroup, dataset: BiographicSet, document_status: st
             )
             if not chunk:
                 return written
+            if before_chunk is not None:
+                before_chunk()
             written += search.index_records(
                 group.pk,
                 group.business_area,
@@ -171,12 +181,7 @@ def prepare_search(dataset: BiographicSet, search: BiographicSearch) -> int | No
 def index(dataset: BiographicSet, search: BiographicSearch, job: BiographicJob) -> int:
     """Index the set's records as `pending` and make them searchable. Returns the count."""
     group = dataset.group
-    indexed = 0
-    for chunk in _chunks(dataset, INDEX_CHUNK_SIZE):
-        job.ensure_not_cancelled()
-        indexed += search.index_records(
-            group.pk, group.business_area, group.program_code, str(dataset.pk), [to_payload(record) for record in chunk]
-        )
+    indexed = _write_documents(group, dataset, status.STATUS_PENDING, search, job.ensure_not_cancelled)
     search.refresh(group.pk)
     return indexed
 
@@ -200,7 +205,7 @@ def deduplicate(
     records_truncated = 0
     processed = 0
 
-    job.set_total(dataset.records.count())
+    job.set_total(dataset.records.filter(removed=False).count())
     for chunk in _chunks(dataset, SEARCH_CHUNK_SIZE):
         job.ensure_not_cancelled()
         hits_per_record = search.search_many(
@@ -274,7 +279,7 @@ def rebuild(group: BiographicGroup, search: BiographicSearch, dataset: Biographi
 
     Each set is restored with the status Postgres gives it: approved sets as
     `approved`, indexed and deduplicating/deduplicated sets as `pending`. People
-    HOPE deleted after approval are not restored.
+    HOPE deleted are not restored.
     Rejected, canceled, pending, indexing and failed sets are not restored.
     Pass `dataset` to restore only that one; this requires an existing index
     with no unfinished full rebuild. Returns documents written per set.
@@ -308,7 +313,7 @@ def rebuild(group: BiographicGroup, search: BiographicSearch, dataset: Biographi
         document_status = status.REBUILD_STATUS[target.state]
         if document_status == status.STATUS_PENDING:
             pending_sets.append(target)
-        written[str(target.pk)] = _restore(group, target, document_status, search)
+        written[str(target.pk)] = _write_documents(group, target, document_status, search)
     search.refresh(group.pk)
     for target in pending_sets:
         target.refresh_from_db(fields=["state"])

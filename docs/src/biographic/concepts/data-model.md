@@ -96,7 +96,7 @@ One person. `reference_pk` is the client's identifier (a Country Workspace indiv
 
 The list lives in one place, `schemas.PAYLOAD_FIELDS`; the API serializer, the Elasticsearch mapping and the query are all checked against it.
 
-Once its set is approved, a record follows the [changes HOPE sends](../integration/hope-changes.md): an update replaces its `payload`, and a deletion sets `removed`. A removed record keeps its findings but is never indexed again.
+From the moment its set is processed, unless the set is rejected or canceled, a record follows the [changes HOPE sends](../integration/hope-changes.md): an update replaces its `payload`, and a deletion sets `removed`. A removed record keeps its findings but is never indexed again.
 
 ## BiographicChangeVersion
 

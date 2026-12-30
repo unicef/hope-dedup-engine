@@ -155,6 +155,13 @@ class BiographicSet(models.Model):
     CANCELABLE_STATES: Final[tuple[str, ...]] = (PENDING_STATE, FAILED_STATE)
     FINDINGS_STATES: Final[tuple[str, ...]] = (DEDUPLICATED_STATE, APPROVED_STATE)
 
+    # Sets that take the changes HOPE sends about their people. Not only approved
+    # ones: Country Workspace approves in a task of its own, after HOPE has the
+    # people, so HOPE can change a person first. Failed counts too: a set scored
+    # again from the admin may fail after HOPE took its people. A pending set was
+    # never scored, so HOPE cannot have them; a rejected or canceled one is discarded.
+    HOPE_CHANGES_STATES: Final[tuple[str, ...]] = (*ACTIVE_STATES, FAILED_STATE, APPROVED_STATE)
+
     id = models.UUIDField(primary_key=True, default=uuid4, help_text="Biographic set id.")
     group = models.ForeignKey(
         BiographicGroup, on_delete=models.CASCADE, related_name="sets", help_text="Biographic group."
@@ -316,11 +323,9 @@ class BiographicRecord(models.Model):
     )
     payload = models.JSONField(help_text="Scoreable biographic fields.")
     payload_version = models.PositiveSmallIntegerField(default=PAYLOAD_VERSION, help_text="Payload schema version.")
-    # Set when HOPE deletes the person after approval. The row stays for its
-    # findings; a rebuild leaves it out of the index.
-    removed = models.BooleanField(
-        default=False, help_text="Whether HOPE deleted this person after approval. Never indexed again."
-    )
+    # Set when HOPE deletes the person. The row stays for its findings; no run or
+    # rebuild puts it in the index.
+    removed = models.BooleanField(default=False, help_text="Whether HOPE deleted this person. Never indexed again.")
     created_at = models.DateTimeField(auto_now_add=True, help_text="Date and time when this record was created.")
 
     objects = BiographicRecordQuerySet.as_manager()
@@ -338,7 +343,7 @@ class BiographicRecord(models.Model):
 
 
 class BiographicChangeVersion(models.Model):
-    """The newest change HOPE sent for one approved person of a program.
+    """The newest change HOPE sent for one person of a program.
 
     HOPE publishes from several workers, so its changes can arrive out of order. A
     change carrying an older version than the one stored here is ignored. Kept per

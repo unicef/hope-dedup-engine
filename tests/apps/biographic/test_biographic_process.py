@@ -601,6 +601,23 @@ def test_a_rerun_does_not_duplicate_findings(job, dataset, search):
     assert BiographicFinding.objects.filter(dataset=dataset).count() == 2
 
 
+@pytest.fixture
+def with_a_deleted_person(dataset) -> BiographicSet:
+    """Two people alike, one of them deleted by HOPE since the set was last run."""
+    person(dataset, "a", "Ana Silva")
+    deleted = person(dataset, "b", "Ana Silva")
+    deleted.removed = True
+    deleted.save()
+    return dataset
+
+
+def test_a_rerun_leaves_out_people_hope_deleted(job, with_a_deleted_person, search):
+    indexed, stats = run(job, search)
+
+    assert (indexed, stats.findings_created) == (1, 0)
+    assert set(search.documents(with_a_deleted_person.group.pk)) == {f"{with_a_deleted_person.pk}:a"}
+
+
 def test_other_pending_sets_are_not_candidates(job, dataset, search):
     """Two batches in flight must not see each other."""
     other = BiographicSetFactory(group=dataset.group, state=State.FAILED)

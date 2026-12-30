@@ -1,13 +1,14 @@
-"""Applying the changes HOPE makes to approved people.
+"""Applying the changes HOPE makes to its people.
 
 HOPE does not write to the biographic indexes. When it updates the biographic
-fields of an approved individual, or deletes one, it publishes the change to
+fields of an individual it has merged, or deletes one, it publishes the change to
 RabbitMQ and the listener (`biographic.stream`) hands it to `apply`.
 
 A person is in one of two places, or both:
 
-* the program's group: an approved record in Postgres and its document in the
-  group's index, for people deduplicated here;
+* the program's group: a record in Postgres and its document in the group's
+  index, for people deduplicated here. Their set may not be approved yet:
+  Country Workspace approves it in a separate task, after HOPE has the people;
 * the program's HOPE population index, for people HOPE exported, who have no
   record here. That index is found by program, so their changes are applied
   whether or not the program has a group yet.
@@ -17,10 +18,10 @@ Postgres never brings back what HOPE changed. Both writes are idempotent: a
 message applied twice, because the listener stopped before acknowledging it,
 leaves the same result.
 
-A rebuild running at the same time cannot write a person's old payload over the
-new one: it reads each chunk of records under a row lock held until the chunk is
-in the index (`process.rebuild`), and `apply` takes the same rows' locks to
-change them. Whichever comes second sees the other's result.
+A run or a rebuild indexing at the same time cannot write a person's old payload
+over the new one: it reads each chunk of records under a row lock held until the
+chunk is in the index (`process.index`, `process.rebuild`), and `apply` takes the
+same rows' locks to change them. Whichever comes second sees the other's result.
 """
 
 import logging
@@ -45,7 +46,7 @@ from hope_dedup_engine.apps.biographic.protocols import BiographicSearch
 from hope_dedup_engine.apps.biographic.schemas import PAYLOAD_FIELDS, PAYLOAD_VERSION, BiographicPayload, ProgramKey
 from hope_dedup_engine.apps.biographic.search.backend import HopeIndexError, IndexMappingError
 from hope_dedup_engine.apps.biographic.serializers import ChangesMessageSerializer, PersonChangeSerializer
-from hope_dedup_engine.apps.biographic.services.status import STATUS_APPROVED
+from hope_dedup_engine.apps.biographic.services import status
 
 logger = logging.getLogger(__name__)
 
@@ -241,17 +242,19 @@ def _store_versions(program: ProgramKey, changes: list[PersonChange]) -> None:
 def _change_records(
     group: BiographicGroup, upserts: dict[str, PersonChange], deletes: set[str]
 ) -> list[BiographicRecord]:
-    """Change the approved records of these people. Returns them, as changed.
+    """Change the records of these people. Returns them, as changed.
 
-    Only approved sets are the population. A person HOPE exported has no
-    record, and is changed in the HOPE population index only. A deleted person's record is kept,
-    for its findings, and marked removed; an upsert for them later brings them back.
+    Sets still waiting for their approval are changed too: the approval looks at
+    nothing but the records, so a change skipped here would be lost. A person HOPE
+    exported has no record, and is changed in the HOPE population index only. A
+    deleted person's record is kept, for its findings, and marked removed; an
+    upsert for them later brings them back.
     """
     records = list(
         BiographicRecord.objects.select_for_update(no_key=True)
         .filter(
             dataset__group=group,
-            dataset__state=BiographicSet.State.APPROVED,
+            dataset__state__in=BiographicSet.HOPE_CHANGES_STATES,
             reference_pk__in=[*upserts, *deletes],
         )
         .order_by("pk")
@@ -281,15 +284,18 @@ def _change_index(  # noqa: PLR0913, PLR0917 - one chunk's changes and where the
 ) -> None:
     """Make the group's index say what Postgres now says about these people.
 
-    A person with an approved record is indexed again from it, which also brings
-    back one deleted earlier. Anyone else is updated where the index has them.
+    A person with a record is indexed again from it, which also brings back one
+    deleted earlier. Anyone else is updated where the index has them.
     """
     if not _index_usable(group, search):
         result.index_skipped = True
         return
 
-    # A set approved a moment ago may still have pending documents: they go too.
+    # Documents of a set not approved yet, or approved a moment ago, say pending: they go too.
     removed_from = {str(record.dataset_id) for record in records if record.removed}
+    if removed_from:
+        # A run may have just indexed them, and a deletion only finds what a search would.
+        search.refresh(group.pk)
     result.documents_deleted += search.delete_approved(group.pk, deletes, removed_from)
 
     from_records: dict[str, list[BiographicPayload]] = defaultdict(list)
@@ -300,12 +306,41 @@ def _change_index(  # noqa: PLR0913, PLR0917 - one chunk's changes and where the
     others = [change.to_payload() for pk, change in upserts.items() if pk not in with_record]
 
     result.documents_updated += search.update_approved(group.pk, others)
-    for dataset_id, payloads in from_records.items():
-        result.documents_updated += search.index_records(
-            group.pk, group.business_area, group.program_code, dataset_id, payloads, STATUS_APPROVED
-        )
     if from_records:
-        search.refresh(group.pk)
+        result.documents_updated += _index_from_records(group, from_records, search)
+
+
+def _index_from_records(
+    group: BiographicGroup, payloads_by_set: dict[str, list[BiographicPayload]], search: BiographicSearch
+) -> int:
+    """Index people again, each with the status of their set. Returns the number written.
+
+    A set can be decided between reading its state and writing its documents. The
+    task that mirrors the decision may then run before the write, which would
+    leave these people pending in an approved set: missing from the population,
+    with nothing left to correct it. So the state is read again once the documents
+    can be found, and a decision made meanwhile is mirrored here.
+    """
+    written = 0
+    undecided: list[BiographicSet] = []
+    for dataset in BiographicSet.objects.select_related("group").filter(pk__in=payloads_by_set):
+        document_status = status.DOCUMENT_STATUS.get(dataset.state, status.STATUS_PENDING)
+        if document_status == status.STATUS_PENDING:
+            undecided.append(dataset)
+        written += search.index_records(
+            group.pk,
+            group.business_area,
+            group.program_code,
+            str(dataset.pk),
+            payloads_by_set[str(dataset.pk)],
+            document_status,
+        )
+    search.refresh(group.pk)
+    for dataset in undecided:
+        dataset.refresh_from_db(fields=["state"])
+        if dataset.state in status.DOCUMENT_STATUS:
+            status.sync(dataset, search)
+    return written
 
 
 def _change_hope_population(

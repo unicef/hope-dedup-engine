@@ -334,12 +334,10 @@ class ElasticsearchBiographicSearch:
     def delete_approved(self, group_id: int, reference_pks: list[str], dataset_ids: Collection[str] = ()) -> int:
         """Delete these people from the population. Returns the number deleted.
 
-        Their approved documents go, and so do their documents in `dataset_ids`:
-        sets already approved in Postgres whose documents may still say pending,
-        because the task that mirrors the decision has not run yet. Left there,
-        that task would mark them approved and bring the people back. Pending
-        documents of a set still in review are left alone: they belong to that
-        review, not to the population.
+        Their approved documents go, and so do their documents in `dataset_ids`,
+        whatever their status: sets not approved yet, or approved in Postgres
+        while their documents still say pending. Left there, the task that mirrors
+        the approval would mark them approved and bring the people back.
         """
         if not reference_pks:
             return 0

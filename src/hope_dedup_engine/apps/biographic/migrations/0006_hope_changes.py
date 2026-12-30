@@ -14,7 +14,7 @@ class Migration(migrations.Migration):
             name="removed",
             field=models.BooleanField(
                 default=False,
-                help_text="Whether HOPE deleted this person after approval. Never indexed again.",
+                help_text="Whether HOPE deleted this person. Never indexed again.",
             ),
         ),
         migrations.CreateModel(

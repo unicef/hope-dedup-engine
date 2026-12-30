@@ -1,4 +1,4 @@
-# Changes to Approved People (RabbitMQ)
+# Changes to People in HOPE (RabbitMQ)
 
 Once a set is approved, its people are the program's **population**: every later set is checked against them. When HOPE changes one of these people, the population has to follow. HOPE does not write to the biographic index. It publishes the change to RabbitMQ, and the engine applies it:
 
@@ -6,11 +6,11 @@ Once a set is approved, its people are the program's **population**: every later
 change in HOPE → message to RabbitMQ → stream-listener → Postgres, then Elasticsearch → acknowledged
 ```
 
-Only the population concerns the engine: approved people, and the people HOPE [exported](hope-population.md) for business areas that moved to Country Workspace. A person still in a set awaiting a decision is not part of the population, so nothing needs to be sent for them.
+This concerns everyone HOPE has merged, and the people it [exported](hope-population.md) for business areas that moved to Country Workspace. HOPE does not need to know whether a person's set is approved here yet: Country Workspace approves it in a separate task, which can run after HOPE's first change. The engine changes the person in the waiting set, and the approval then takes them as changed.
 
 ## What to send
 
-Send a message when, for an approved or exported individual:
+Send a message when, for a merged or exported individual:
 
 - one of the biographic fields changes: `given_name`, `family_name`, `full_name`, `middle_name`, `birth_date`, `phone_no`, `phone_no_alternative`, `sex`, `relationship`;
 - the individual is deleted.
@@ -75,8 +75,10 @@ Send the whole payload, not the fields that changed: applying a change twice, or
 
 For each person, in one message:
 
-- **upsert**: the person's approved record is updated in Postgres, then the document is updated in the index. A person HOPE exported is updated in the program's [HOPE index](hope-population.md), whether or not the program has been registered in the engine yet. A person with a record who was deleted earlier is restored; an exported person who was deleted is not, since nothing here holds them any more: HOPE's next export brings them back.
-- **delete**: the person's document is removed from the index, and the record is kept, for its findings, marked **removed**. A rebuild of the index leaves removed people out. A set approved a moment ago, whose documents may not say approved yet, is covered too. An exported person is removed from the HOPE index.
+- **upsert**: the person's record is updated in Postgres, then the document is updated in the index. A person HOPE exported is updated in the program's [HOPE index](hope-population.md), whether or not the program has been registered in the engine yet. A person with a record who was deleted earlier is restored; an exported person who was deleted is not, since nothing here holds them any more: HOPE's next export brings them back.
+- **delete**: the person's document is removed from the index, and the record is kept, for its findings, marked **removed**. A rebuild of the index leaves removed people out. An exported person is removed from the HOPE index.
+
+Both apply to a person's record in any set that is approved or can still be: `indexing`, `indexed`, `deduplicating`, `deduplicated`, `failed` and `approved`. `pending` sets were never scored, so HOPE cannot have merged their people, and `rejected` and `canceled` ones are discarded: their records are left alone.
 
 Postgres is changed first, so a rebuild of the index never restores what HOPE changed. Findings that sets already have are not recomputed.
 
@@ -87,7 +89,7 @@ Some cases are acknowledged without changing anything:
 | Case | Result |
 |------|--------|
 | A program with neither a live group in the engine nor a HOPE index | Nothing to change. Logged as a warning. |
-| A `reference_pk` that is not in the program's population | Nothing to change for that person. |
+| A `reference_pk` with no record in those sets and not in the HOPE index | Nothing to change for that person. |
 | An item that fails validation | Skipped and logged as an error, with the reason; the rest of the message is applied. |
 | A message that is not JSON, or has no program or items | Dropped and reported to Sentry. |
 | The program has no index, or one whose mapping is outdated | Postgres is changed; the index takes the change at its next rebuild. |

@@ -1,4 +1,4 @@
-"""HOPE's changes to approved people: `services.changes`."""
+"""HOPE's changes to its people: `services.changes`."""
 
 from typing import Any
 
@@ -19,7 +19,7 @@ from hope_dedup_engine.apps.biographic.models import (
 )
 from hope_dedup_engine.apps.biographic.schemas import ProgramKey
 from hope_dedup_engine.apps.biographic.search.backend import IndexMappingError
-from hope_dedup_engine.apps.biographic.services import changes, process
+from hope_dedup_engine.apps.biographic.services import changes, process, status
 
 pytestmark = pytest.mark.django_db
 
@@ -79,6 +79,31 @@ def approved(group, search) -> BiographicSet:
 def in_review(group, search, approved) -> BiographicSet:
     """A set still awaiting a decision, with its own pending p1 and p2."""
     return _indexed_set(group, search, State.DEDUPLICATED, "pending")
+
+
+@pytest.fixture
+def undecided_state() -> str:
+    return State.DEDUPLICATED
+
+
+@pytest.fixture
+def undecided(group, search, undecided_state) -> BiographicSet:
+    """The program's only set, not approved yet: HOPE has merged its people, the approval is still to come."""
+    return _indexed_set(group, search, undecided_state, "pending")
+
+
+@pytest.fixture
+def decided_meanwhile(undecided, search, mocker):
+    """Approve `undecided`, and mirror it into the index, just before a change writes its documents."""
+    write = search.index_records
+
+    def _approve_then_write(*args: Any, **kwargs: Any) -> int:
+        BiographicSet.objects.filter(pk=undecided.pk).update(state=State.APPROVED, search_sync_pending=True)
+        status.sync(BiographicSet.objects.get(pk=undecided.pk), search)
+        return write(*args, **kwargs)
+
+    mocker.patch.object(search, "index_records", side_effect=_approve_then_write)
+    return undecided
 
 
 @pytest.fixture
@@ -214,14 +239,35 @@ def test_an_unusable_hope_index_is_skipped_and_the_group_still_changes(apply, ap
     assert search.hope_documents(PROGRAM)["m1"].family_name == "Gonzalez"
 
 
-def test_a_set_in_review_is_left_alone(apply, in_review, search, group):
+@pytest.mark.parametrize(
+    "undecided_state", [State.INDEXING, State.INDEXED, State.DEDUPLICATING, State.DEDUPLICATED, State.FAILED]
+)
+def test_a_change_made_before_the_approval_is_applied(apply, undecided, search, group):
+    result = apply(upsert("p1"), delete("p2"))
+
+    assert undecided.records.get(reference_pk="p1").payload == NEW_PAYLOAD
+    assert undecided.records.get(reference_pk="p2").removed
+    docs = search.documents(group.pk)
+    assert set(docs) == {f"{undecided.pk}:p1"}
+    assert docs[f"{undecided.pk}:p1"].payload.family_name == "Gonzales"
+    assert docs[f"{undecided.pk}:p1"].status == "pending"
+    assert (result.records_updated, result.records_removed) == (1, 1)
+
+
+@pytest.mark.parametrize("undecided_state", [State.PENDING, State.REJECTED, State.CANCELED])
+def test_a_set_hope_has_no_people_from_is_left_alone(apply, undecided, search, group):
     apply(upsert("p1"), delete("p2"))
 
-    assert in_review.records.get(reference_pk="p1").payload == OLD_PAYLOAD
-    assert not in_review.records.get(reference_pk="p2").removed
-    docs = documents(search, group)
-    assert docs[f"{in_review.pk}:p1"].family_name == "Gonzalez"
-    assert f"{in_review.pk}:p2" in docs
+    assert undecided.records.get(reference_pk="p1").payload == OLD_PAYLOAD
+    assert not undecided.records.get(reference_pk="p2").removed
+    assert set(documents(search, group)) == {f"{undecided.pk}:p1", f"{undecided.pk}:p2"}
+
+
+def test_an_approval_during_a_change_reaches_the_changed_person(apply, decided_meanwhile, search, group):
+    apply(upsert("p1"))
+
+    document = search.documents(group.pk)[f"{decided_meanwhile.pk}:p1"]
+    assert (document.status, document.payload.family_name) == ("approved", "Gonzales")
 
 
 def test_an_update_brings_back_a_person_deleted_earlier(apply, approved, search, group):
@@ -326,11 +372,13 @@ def test_a_person_deleted_before_the_approval_reaches_the_index_stays_deleted(ap
     assert f"{just_approved.pk}:p2" in documents(search, group)
 
 
-def test_a_delete_leaves_the_pending_documents_of_a_set_in_review(apply, approved, in_review, search, group):
-    apply(delete("p1"))
+def test_a_person_in_two_sets_is_changed_in_both(apply, approved, in_review, search, group):
+    apply(upsert("p1"), delete("p2"))
 
-    assert f"{approved.pk}:p1" not in documents(search, group)
-    assert f"{in_review.pk}:p1" in documents(search, group)
+    docs = search.documents(group.pk)
+    assert set(docs) == {f"{approved.pk}:p1", f"{in_review.pk}:p1"}
+    assert {doc.payload.family_name for doc in docs.values()} == {"Gonzales"}
+    assert (docs[f"{approved.pk}:p1"].status, docs[f"{in_review.pk}:p1"].status) == ("approved", "pending")
 
 
 @pytest.mark.parametrize("deleted", [False, True], ids=["unknown", "deleted"])

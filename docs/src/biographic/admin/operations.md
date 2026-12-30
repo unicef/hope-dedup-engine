@@ -95,9 +95,9 @@ Approve, reject and cancel-from-failed set `search_sync_pending` and queue `upda
 
 ## Changes from HOPE
 
-The `stream-listener` logs one line per message it applies, with what it changed. If it is stopped or failing, HOPE's changes wait in the `hope-dedup-engine:biographic_changes` queue (visible in the RabbitMQ management UI) and are applied in order once it is back; a message that keeps failing is retried once a minute, holds up the ones behind it, and is reported to Sentry. See [Changes to approved people](../integration/hope-changes.md).
+The `stream-listener` logs one line per message it applies, with what it changed. If it is stopped or failing, HOPE's changes wait in the `hope-dedup-engine:biographic_changes` queue (visible in the RabbitMQ management UI) and are applied in order once it is back; a message that keeps failing is retried once a minute, holds up the ones behind it, and is reported to Sentry. See [Changes to people in HOPE](../integration/hope-changes.md).
 
-- **Biographic records** shows which records HOPE deleted: filter by **Removed**. A removed record keeps its findings and is left out of rebuilds.
+- **Biographic records** shows which records HOPE deleted: filter by **Removed**. A removed record keeps its findings and is left out of runs and rebuilds.
 - **Biographic change versions** shows the newest change applied per person. A change with a lower version than the one shown was skipped as older.
 
 A message that fails on every attempt for a reason other than an outage holds up every program's changes. Sentry and the log name it by id. Fix the cause if it is on this side; otherwise take the message off the queue in the RabbitMQ management UI (**Queues › hope-dedup-engine:biographic_changes › Get messages**, with *Ack mode: Reject requeue false*) after saving its body, and ask HOPE to send the change again.
